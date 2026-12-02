@@ -27,6 +27,10 @@ Open **http://127.0.0.1:8765**. On macOS or Linux, install FFmpeg and use `pytho
 
 Choose **Recheck genres & set positions** to update tracks imported by an earlier version. Keep the tab open while the recheck runs. Current manual assignments and previously edited genres are preserved. Older versions did not record which set positions were edited manually, so review those placements after rechecking.
 
+The Set Position tab opens on **All positions**. Pick a folder to inspect its assignments and reasons. Suggestions compare the intro, body and late sections. A sustained groove or a strong lift that holds can suggest Peak Time. A release that begins before the outro and continues into the ending can suggest Closing, even on a high-energy track. Exact source folder names such as `Warm-Up`, `Peak Time`, and `Closing` carry your own programming intent into the library. Recheck existing imports to recalculate audio suggestions.
+
+The warm-up and peak distinction draws on Aurora Halal’s description of leaving room to build and Club Ready Music’s discussion of how energy varies by slot and genre. The numerical rules are DJMusic heuristics. [Resident Advisor interview](https://ra.co/features/4132) · [Club Ready Music guide](https://clubreadymusic.com/answers/what-bpm-for-warm-up-peak-and-closing)
+
 **Find an opening track** opens the Opening folder and selects a suggested starting track, ranked by its intro and body intensity. If no track qualifies, the folder stays empty. Each rechecked track has a short explanation in its details. Hard Techno suggestions can come from metadata, aliases such as Schranz, or fast and sustained four-on-the-floor percussion with high intensity. These classifications are listening suggestions.
 
 **Save ZIP and clear tracks** exports the current library. Browsers with a save picker clear the exported tracks after the ZIP has been written. Other browsers ask you to confirm the download finished. **Reset library** clears the imported songs and their saved assignments without exporting. Both actions remove DJMusic's own copies, including hidden duplicate imports. Your source files stay in their original folders.

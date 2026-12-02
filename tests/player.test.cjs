@@ -17,7 +17,7 @@ test("view changes keep one transport and seeking and switching use that transpo
     pause() {this.paused = true; this.dispatchEvent(new Event("pause"));}
   }
   const nodes = new Map();
-  const tracks = ["one","two"].map(id=>({id,title:id,duration:180,genre:"Techno",energy:"High"}));
+  const tracks = ["one","two"].map(id=>({id,title:id,duration:180,genre:"Techno",energy:"High",position:id === "one" ? "Peak Time" : "Closing"}));
   const view = new Element(); view.dataset.view = "Genre";
   const document = {
     body:new Element(), createElement:()=>new Element(),
@@ -27,7 +27,7 @@ test("view changes keep one transport and seeking and switching use that transpo
   const ctx = vm.createContext({
     document, AbortController, Option:Element, ResizeObserver:class {observe(){}},
     fetch:async url=>({ok:true,json:async()=>url === "/api/library" ?
-      {tracks, genres:["Techno"], positions:["Opening"]} : [.4,.8]})
+      {tracks, genres:["Techno"], positions:["Opening","Peak Time","Closing"]} : [.4,.8]})
   });
   for (const name of ["player.js","app.js"])
     vm.runInContext(readFileSync(path.join(__dirname,"../web",name),"utf8"),ctx);
@@ -43,5 +43,12 @@ test("view changes keep one transport and seeking and switching use that transpo
   assert.equal(audio.src,"/audio/two");
   nodes.get("seek").value = 500; nodes.get("seek").oninput();
   assert.equal(audio.currentTime,90);
+  view.dataset.view = "Position"; view.onclick();
+  assert.equal(nodes.get("heading").textContent,"All positions");
+  assert.equal(list.children.length,2);
+  const folders = () => nodes.get("folders").children[0].children;
+  folders()[1].onclick(); assert.equal(nodes.get("count").textContent,"0 / 0 tracks");
+  folders()[2].onclick(); assert.equal(list.children[0].children[0].dataset.track,"one");
+  folders()[3].onclick(); assert.equal(list.children[0].children[0].dataset.track,"two");
   nodes.get("transport").onclick(); assert.equal(audio.paused,true);
 });

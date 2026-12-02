@@ -144,23 +144,56 @@ def normalized(name):
 
 
 def set_suggestion(curve, attacks, grooves):
-    body = curve[1:-1] if len(curve) >= 3 else curve
-    drive = float(np.median(body))
-    attack = float(np.median(attacks))
-    groove = float(np.median(grooves))
-    # Mastering loudness alone should not make the body of a track peak-time.
-    impact = .70*drive + .18*attack + .12*min(1, groove)
+    curve = np.asarray(curve, dtype=float)
+    attacks = np.asarray(attacks, dtype=float)
+    grooves = np.clip(grooves, 0, 1)
+    sections = .70*curve + .18*attacks + .12*grooves
+    body = sections[1:-1] if len(sections) >= 3 else sections
+    impact = float(np.median(body))
     energy = "High" if impact >= .72 else "Medium" if impact >= .46 else "Low"
-    # Look for a sustained release before the outro. A mix-out fade is commonplace.
-    winding_down = (len(curve) >= 5 and max(curve[1:3])-curve[-2] >= .10
-                    and curve[-1] <= curve[-2]+.025 and curve[-2] < .68)
-    if energy == "High":
-        position, reason = "Peak Time", "Sustained intensity and strong attacks through the body."
-    elif winding_down:
-        position, reason = "Closing", "Intensity eases before the outro and stays lower at the end."
+
+    # For a DJ mix-out, only the last sample falls. A wind-down starts earlier.
+    if len(sections) >= 5:
+        early_peak = float(max(sections[1:3]))
+        late, end = sections[-2:]
+        release = early_peak - late
+        resolving = (release >= .068 and end <= late+.02 and early_peak-end >= .12
+                     and (late < .63 or release >= .15))
     else:
-        position, reason = "Opening", "The main groove leaves room to raise the intensity."
-    return energy, position, reason, round(float(.6*curve[0]+.4*impact), 4)
+        resolving = False
+
+    body_grooves = grooves[1:-1] if len(grooves) >= 3 else grooves
+    body_attacks = attacks[1:-1] if len(attacks) >= 3 else attacks
+    rhythmic_drive = np.median(body_grooves) >= .18 or np.median(body_attacks) >= .78
+    if resolving:
+        position = "Closing"
+        reason = "The body reaches a crest, then eases across both late sections."
+    elif rhythmic_drive and len(body) >= 2 and impact >= .70 and np.count_nonzero(body >= .68) >= 2:
+        position = "Peak Time"
+        reason = "Several body sections hold a driving pulse, even if the intro or outro is quieter."
+    elif rhythmic_drive and len(body) >= 3 and max(body) >= .76 and max(body)-min(body) >= .14 and body[-1] >= .67:
+        position = "Peak Time"
+        reason = "A pronounced lift lands in a strong body section and the late groove stays driving."
+    else:
+        position = "Opening"
+        reason = ("A restrained intro and moderate body leave room to build." if sections[0] <= .65
+                  else "Tentative opener: there is limited evidence of a peak or a sustained release. Audition the intro.")
+    if len(sections) < 3:
+        reason = "Limited audio for judging the arrangement. Audition before placing this track."
+    # A long quiet mix-in on a driving record should not outrank a gentle whole track.
+    rank = .35*sections[0] + .45*impact + .20*max(body)
+    return energy, position, reason, round(float(rank), 4)
+
+
+def folder_position(folder):
+    roles = {"opening": "Opening", "warm up": "Opening", "warmup": "Opening",
+             "peak time": "Peak Time", "peaktime": "Peak Time",
+             "closing": "Closing", "closers": "Closing"}
+    for part in reversed(folder.replace(chr(92), "/").split("/")):
+        role = roles.get(normalized(part))
+        if role:
+            return role
+    return None
 
 
 ALIASES = {"hardtechno": "Hard Techno", "schranz": "Hard Techno", "techno hard": "Hard Techno",
@@ -236,6 +269,9 @@ def analyze(path, filename, folder):
     curve = np.array([np.mean(w[2]) for w in windows])
     energy, position, reason, opening_rank = set_suggestion(curve, [w[4] for w in windows],
                                                            [w[1] for w in windows])
+    curated = folder_position(folder)
+    if curated:
+        position, reason = curated, "Set position from your imported folder."
     genre, source = suggest_genre(tags.get("genre",""), folder, filename, bpm,
                                   np.median([w[1] for w in windows]),
                                   np.median([w[5] for w in windows]), energy)

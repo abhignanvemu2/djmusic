@@ -25,6 +25,17 @@ class SuggestionTests(unittest.TestCase):
             _, position, _, _ = analysis.set_suggestion(np.array(curve), [attack]*5, [groove]*5)
             self.assertEqual(position,expected)
 
+    def test_high_energy_closer_and_middle_breakdown(self):
+        def classify(curve):
+            return analysis.set_suggestion(np.array(curve), [.85]*5, [.75]*5)
+        self.assertEqual(classify([.5,.92,.93,.55,.40])[:2], ("High","Closing"))
+        self.assertEqual(classify([.5,.92,.93,.55,.91])[1], "Peak Time")
+
+    def test_folder_role_requires_whole_folder_name(self):
+        self.assertEqual(analysis.folder_position("Club/Closing/Hard Techno"), "Closing")
+        self.assertEqual(analysis.folder_position("Crates/Warm-Up"), "Opening")
+        self.assertIsNone(analysis.folder_position("Club/Peak-Time Techno"))
+
     def test_genre_evidence(self):
         for tag,folder,name,bpm,kicks,energy,genre in [
             ("Techno", "Schranz", "a.wav",145,.7,"High","Hard Techno"),

@@ -113,11 +113,13 @@ function render() {
   const field = state.view === "Genre" ? "genre" : "position";
   if (state.view !== "Library") {
     const grid = el("div",undefined,"foldergrid");
-    for (const name of state.view === "Genre" ? state.genres : state.positions) {
+    const names = state.view === "Genre" ? state.genres : ["All positions", ...state.positions];
+    for (const name of names) {
+      const folder = name === "All positions" && state.view === "Position" ? "" : name;
       const button = el("button",name,"folder");
-      button.setAttribute("aria-pressed", name === state.folder);
-      button.append(el("span",state.tracks.filter(t=>t[field] === name).length));
-      button.onclick = () => {state.folder = name; state.selected = ""; render();};
+      button.setAttribute("aria-pressed", folder === state.folder);
+      button.append(el("span",state.tracks.filter(t=>!folder || t[field] === folder).length));
+      button.onclick = () => {state.folder = folder; state.selected = ""; render();};
       grid.append(button);
     }
     folders.append(grid);
@@ -129,9 +131,12 @@ function render() {
     (!state.folder || t[field] === state.folder) &&
     (!$("bpm").value || t.bpm === Number($("bpm").value)) &&
     (!key || t.key === key) && (!$("energy").value || t.energy === $("energy").value));
-  if (state.view === "Position" && state.folder === "Opening") visible.sort(byOpening);
-  $("heading").textContent = state.folder || "All tracks";
-  $("count").textContent = visible.length+" / "+state.tracks.length+" tracks";
+  if (state.view === "Position") visible.sort((a,b) =>
+    state.positions.indexOf(a.position) - state.positions.indexOf(b.position) ||
+    (a.position === "Opening" ? byOpening(a,b) : a.title.localeCompare(b.title)));
+  $("heading").textContent = state.folder || (state.view === "Position" ? "All positions" : "All tracks");
+  const folderTotal = state.tracks.filter(t=>!state.folder || t[field] === state.folder).length;
+  $("count").textContent = visible.length+" / "+folderTotal+" tracks";
   $("export").disabled = !state.tracks.length || state.importing;
   $("import").disabled = state.importing;
   for (const id of ["starter","classify","clearLibrary"]) $(id).disabled = $("export").disabled;
@@ -139,12 +144,13 @@ function render() {
   if (!visible.length) {
     const empty = el("div",undefined,"empty");
     empty.append(el("span",undefined,"disc"),el("h3",state.tracks.length ? "No tracks here" : "Import your first tracks"),
-      el("p",state.tracks.length ? "Try another folder or adjust your filters." : "Choose music files or a folder to analyze BPM, key and energy."));
+      el("p",state.tracks.length ? (folderTotal ? "Clear filters to see the tracks in this view." : "No tracks are assigned to this folder.") : "Choose music files or a folder to analyze BPM, key and energy."));
     list.append(empty);
   }
   for (const t of visible) {
     const row = el("button",undefined,"row");
     const title = el("strong",t.title,"title"); title.append(el("span",[t.artist,t.genre,t.position].filter(Boolean).join(" · ")));
+    if (state.view === "Position") title.append(el("span",t.positionReason || "Recheck to see the reason for this placement."));
     row.append(title,el("span",t.bpm ? t.bpm+" BPM" : "BPM unknown","metric"),
       el("span",[t.key,t.camelot].filter(Boolean).join(" · "),"metric"),el("span",t.energy+" energy","metric"));
     row.setAttribute("aria-expanded", state.selected === t.id);
@@ -280,7 +286,7 @@ for (const [button,input] of [["chooseFolder","directory"],["chooseFiles","files
 document.querySelectorAll(".dismiss").forEach(b=>b.onclick = () => b.closest("dialog").close());
 document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => {
   state.view = b.dataset.view; state.selected = "";
-  state.folder = state.view === "Genre" ? state.genres[0] : state.view === "Position" ? state.positions[0] : "";
+  state.folder = state.view === "Genre" ? state.genres[0] : "";
   render();
 });
 $("customForm").onsubmit = e => {
