@@ -37,7 +37,6 @@ function matchList(track, container) {
   matches.sort((a,b) => distance(a) - distance(b) || a.title.localeCompare(b.title));
   const summary = el("p", matches.length+" matching "+(matches.length === 1 ? "track" : "tracks"), "matchcount");
   summary.setAttribute("role","status");
-  const deck = el("div",undefined,"audition");
   for (const t of matches) {
     const item = el("li",undefined,"candidate");
     const info = el("div",undefined,"candidateTitle");
@@ -46,16 +45,7 @@ function matchList(track, container) {
     for (const value of [t.bpm ? t.bpm+" BPM" : "Unknown BPM", [t.camelot,t.key].filter(Boolean).join(" · "), t.energy+" energy"]) {
       stats.append(el("span",value));
     }
-    const cue = el("button","▶ Preview","cue");
-    cue.setAttribute("aria-label","Preview "+t.title);
-    cue.onclick = () => {
-      document.querySelectorAll("audio").forEach(audio=>audio.pause());
-      const audio = el("audio");
-      audio.controls = true; audio.src = "/audio/"+t.id;
-      deck.replaceChildren(el("strong","Preview · "+t.title),audio);
-      item.append(deck);
-      audio.play().catch(()=>{});
-    };
+    const cue = player.button(t);
     item.append(info,stats,cue); list.append(item);
   }
   container.replaceChildren(summary,matches.length ? list : el("p","Try switching off a filter or importing more tracks.", "noMatches"));
@@ -102,7 +92,6 @@ function detail(track) {
     };
     label.append(select); editors.append(label);
   }
-  const player = el("audio"); player.controls = true; player.preload = "none"; player.src = "/audio/"+track.id;
   const tempo = el("div",undefined,"tempoTools");
   tempo.append(el("span",(track.bpm ? track.bpm+" BPM" : "Unknown BPM")+" · "+(track.bpmSource || "Earlier estimate")));
   if (track.bpmSource !== "rekordbox XML") {
@@ -115,7 +104,7 @@ function detail(track) {
     };
     tempo.append(recheck);
   }
-  editors.append(player,tempo); box.append(editors,el("p",(track.positionReason || "Earlier set suggestion")+" · "+track.source+" · "+track.filename));
+  editors.append(tempo); box.append(editors,el("p",(track.positionReason || "Earlier set suggestion")+" · "+track.source+" · "+track.filename));
   return box;
 }
 function render() {
@@ -160,10 +149,12 @@ function render() {
       el("span",[t.key,t.camelot].filter(Boolean).join(" · "),"metric"),el("span",t.energy+" energy","metric"));
     row.setAttribute("aria-expanded", state.selected === t.id);
     row.onclick = () => {
+      if (state.selected !== t.id && player.playingOther(t)) player.start(t);
       state.selected = state.selected === t.id ? "" : t.id;
       state.matching = new Set(["Same Energy"]); render();
     };
-    list.append(row);
+    const line = el("div",undefined,"trackLine");
+    line.append(player.button(t),row); list.append(line);
     if (state.selected === t.id) list.append(detail(t));
   }
 }
@@ -232,8 +223,8 @@ $("classify").onclick = async () => {
   } finally { state.importing = false; render(); }
 };
 async function clearTracks(ids) {
-  document.querySelectorAll("audio").forEach(a=>{a.pause(); a.removeAttribute("src"); a.load();});
   await request(ids ? "/api/clear-exported" : "/api/reset", {method:"POST",body:ids ? JSON.stringify(ids) : null});
+  player.remove(ids);
   state.tracks = ids ? state.tracks.filter(t=>!ids.includes(t.id)) : [];
   state.selected = ""; state.view = "Library"; state.folder = "";
   for (const id of ["bpm","key","energy"]) $(id).value = "";

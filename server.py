@@ -1,5 +1,6 @@
 """Run with python server.py, then open the printed local address."""
 import contextlib
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -29,6 +30,20 @@ analysis_slots = threading.Semaphore(1)
 def database():
     with contextlib.closing(sqlite3.connect(DATA/"library.sqlite3", timeout=30)) as db, db:
         yield db
+
+
+@lru_cache(maxsize=128)
+def waveform(path, duration):
+    # Reduce decoded audio to one RMS envelope for the whole timeline in FFmpeg.
+    frame = max(1, round(8000 * duration / 360))
+    filters = (f"aresample=8000,aformat=channel_layouts=mono,asetnsamples=n={frame}:p=0,"
+               "astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level,"
+               "ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-")
+    result = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path),
+                             "-map", "0:a:0", "-af", filters, "-f", "null", "-"],
+                            capture_output=True, check=True)
+    values = re.findall(rb"lavfi\.astats\.Overall\.RMS_level=([^\s]+)", result.stdout)
+    return [round(min(1, max(0, (float(db)+55)/55)), 3) for db in values]
 
 
 def clean(value):
@@ -242,6 +257,17 @@ class Handler(BaseHTTPRequestHandler):
                 make_zip(out, tracks, layout)
                 self.send_zip(out, layout)
             return
+        if re.fullmatch(r"/api/waveform/[0-9a-f]{32}", url.path):
+            track_id = url.path.split("/")[-1]
+            with database() as db:
+                row = db.execute("SELECT metadata FROM tracks WHERE id=?", (track_id,)).fetchone()
+            if not row:
+                return self.reply({"error": "Track missing."}, 404)
+            try:
+                peaks = waveform(DATA/track_id, json.loads(row[0])["duration"])
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+                return self.reply({"error": "Waveform unavailable."}, 422)
+            return self.reply(peaks)
         if re.fullmatch(r"/audio/[0-9a-f]{32}", url.path):
             track_id = url.path.split("/")[-1]
             with database() as db:
