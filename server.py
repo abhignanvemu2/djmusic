@@ -1,6 +1,8 @@
 """Run with python server.py, then open the printed local address."""
 import contextlib
+import hashlib
 import json
+import math
 import mimetypes
 import os
 import re
@@ -11,6 +13,7 @@ import tempfile
 import threading
 import uuid
 import zipfile
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -87,23 +90,61 @@ class Handler(BaseHTTPRequestHandler):
             remaining = int(self.headers.get("Content-Length", "0"))
             if remaining < 1:
                 raise ValueError("The file is empty.")
+            digest = hashlib.sha256()
             with path.open("xb") as out:
                 while remaining:
                     chunk = self.rfile.read(min(1024*1024, remaining))
                     if not chunk:
                         raise ValueError("Incomplete upload.")
+                    digest.update(chunk)
                     out.write(chunk)
                     remaining -= len(chunk)
-            with analysis_slots:
+            fingerprint = digest.hexdigest()
+            with analysis_slots, database() as db:
+                existing = db.execute("SELECT id FROM tracks WHERE digest=?", (fingerprint,)).fetchone()
+                if existing:
+                    path.unlink()
+                    return self.reply({"duplicate": True, "id": existing[0]})
                 track = analyze(path, filename, args.get("folder", [""])[0])
-            track.update(id=track_id, filename=filename)
-            with database() as db:
-                db.execute("INSERT INTO tracks VALUES (?,?)", (track_id, json.dumps(track)))
+                track.update(id=track_id, filename=filename)
+                inserted = db.execute("INSERT INTO tracks(id,metadata,digest) VALUES (?,?,?) "
+                                      "ON CONFLICT(digest) DO NOTHING",
+                                      (track_id, json.dumps(track), fingerprint))
+                if not inserted.rowcount:
+                    path.unlink()
+                    return self.reply({"duplicate": True})
         except (OSError, ValueError, subprocess.SubprocessError, sqlite3.Error) as error:
             path.unlink(missing_ok=True)
             message = "Unsupported or damaged audio file." if isinstance(error, subprocess.SubprocessError) else str(error)
             return self.reply({"error": message}, 422)
         self.reply(track, 201)
+
+    def do_POST(self):
+        if not self.writable():
+            return
+        try:
+            if self.path == "/api/rekordbox":
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 64*1024*1024:
+                    raise ValueError("Choose a rekordbox XML file up to 64 MB.")
+                return self.reply(sync_rekordbox(self.rfile.read(size)))
+            if re.fullmatch(r"/api/tempo/[0-9a-f]{32}", self.path):
+                track_id = self.path.rsplit("/", 1)[-1]
+                with analysis_slots, database() as db:
+                    row = db.execute("SELECT metadata FROM tracks WHERE id=?", (track_id,)).fetchone()
+                    if not row:
+                        return self.send_error(404)
+                    old = json.loads(row[0])
+                    result = analyze(DATA/track_id, old["filename"], "")
+                    db.execute("BEGIN IMMEDIATE")
+                    current = json.loads(db.execute("SELECT metadata FROM tracks WHERE id=?", (track_id,)).fetchone()[0])
+                    if current.get("bpmSource") != "rekordbox XML":
+                        current.update(bpm=result["bpm"], bpmSource=result["bpmSource"])
+                        db.execute("UPDATE tracks SET metadata=? WHERE id=?", (json.dumps(current), track_id))
+                return self.reply(current)
+            self.send_error(404)
+        except (ValueError, ET.ParseError, subprocess.SubprocessError, OSError) as exc:
+            self.reply({"error": str(exc)}, 422)
 
     def do_PATCH(self):
         if not self.writable():
@@ -148,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path in ("/api/library", "/api/export"):
             with database() as db:
-                tracks = [json.loads(r[0]) for r in db.execute("SELECT metadata FROM tracks ORDER BY rowid")]
+                tracks = [json.loads(r[0]) for r in db.execute("SELECT metadata FROM tracks WHERE duplicate_of IS NULL ORDER BY rowid")]
                 genres = list(dict.fromkeys(GENRES + [r[0] for r in db.execute("SELECT name FROM genres ORDER BY name")]))
             if url.path == "/api/library":
                 return self.reply(dict(tracks=tracks, genres=genres, positions=POSITIONS))
@@ -208,11 +249,65 @@ class Handler(BaseHTTPRequestHandler):
                 remaining -= len(chunk)
 
 
+def sync_rekordbox(content):
+    root = ET.fromstring(content)
+    collection = root.find("COLLECTION")
+    if root.tag != "DJ_PLAYLISTS" or collection is None:
+        raise ValueError("Choose an exported rekordbox collection XML.")
+    references = {}
+    for node in collection.findall("TRACK"):
+        try:
+            bpm = float(node.get("AverageBpm", ""))
+            size = int(node.get("Size", ""))
+            filename = unquote(urlsplit(node.get("Location", "")).path).replace(chr(92), "/").split("/")[-1]
+        except ValueError:
+            continue
+        if filename and size > 0 and math.isfinite(bpm) and 0 < bpm <= 999:
+            references.setdefault((filename.casefold(), size), set()).add(bpm)
+    updated = 0
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        groups = {}
+        for track_id, metadata in db.execute("SELECT id,metadata FROM tracks WHERE duplicate_of IS NULL"):
+            path = DATA/track_id
+            if path.is_file():
+                track = json.loads(metadata)
+                identity = (track["filename"].casefold(), path.stat().st_size)
+                groups.setdefault(identity, []).append(track)
+        for identity, tracks in groups.items():
+            values = references.get(identity, set())
+            if len(tracks) == len(values) == 1:
+                track = tracks[0]
+                track.update(bpm=values.pop(), bpmSource="rekordbox XML")
+                db.execute("UPDATE tracks SET metadata=? WHERE id=?", (json.dumps(track), track["id"]))
+                updated += 1
+    return {"matched": updated}
+
+
 def initialize():
     DATA.mkdir(parents=True, exist_ok=True)
     with database() as db:
         db.execute("CREATE TABLE IF NOT EXISTS tracks(id TEXT PRIMARY KEY, metadata TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS genres(name TEXT PRIMARY KEY COLLATE NOCASE)")
+
+        db.execute("BEGIN IMMEDIATE")
+        columns = {r[1] for r in db.execute("PRAGMA table_info(tracks)")}
+        if "digest" not in columns:
+            db.execute("ALTER TABLE tracks ADD COLUMN digest TEXT")
+            db.execute("ALTER TABLE tracks ADD COLUMN duplicate_of TEXT")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS track_digest ON tracks(digest)")
+        # Retain earlier copies and their edits on disk, but count/export only the oldest.
+        for (track_id,) in db.execute("SELECT id FROM tracks WHERE digest IS NULL AND duplicate_of IS NULL ORDER BY rowid").fetchall():
+            path = DATA/track_id
+            if not path.is_file():
+                continue
+            with path.open("rb") as audio:
+                fingerprint = hashlib.file_digest(audio, "sha256").hexdigest()
+            first = db.execute("SELECT id FROM tracks WHERE digest=?", (fingerprint,)).fetchone()
+            if first:
+                db.execute("UPDATE tracks SET duplicate_of=? WHERE id=?", (first[0], track_id))
+            else:
+                db.execute("UPDATE tracks SET digest=? WHERE id=?", (fingerprint, track_id))
 
 
 if __name__ == "__main__":

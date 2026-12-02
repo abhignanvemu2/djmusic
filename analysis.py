@@ -25,15 +25,69 @@ def tempo(onsets):
     if len(rhythm) < 240 or np.linalg.norm(rhythm) < 1e-6:
         return None, 0
     ac = signal.correlate(rhythm, rhythm, method="fft")[len(rhythm)-1:]
-    lags = np.arange(round(60*RATE/HOP/195), round(60*RATE/HOP/65)+1)
-    score = ac[lags] + 0.45*ac[2*lags]
-    lag = lags[np.argmax(score)]
-    strength = ac[lag] / max(1e-8, ac[0])
-    if strength < 0.10:
-        return None, float(strength)
-    a, b, c = ac[lag-1:lag+2]
-    offset = np.clip(0.5*(a-c)/(a-2*b+c), -0.5, 0.5) if a-2*b+c else 0
-    return round(60*RATE/HOP/(lag+offset)), float(strength)
+    # A sub-frame period search across repeated beats reduces integer-lag bias.
+    # Weight the first beat more heavily to distinguish the pulse from its multiples.
+    periods = np.arange(60*RATE/HOP/210, 60*RATE/HOP/55, .02)
+    ac /= ac[0]
+    indices = np.arange(len(ac))
+    scores = np.zeros_like(periods)
+    weights = np.zeros_like(periods)
+    for beat in range(1, 17):
+        lag = periods * beat
+        valid = lag < len(ac)*.65
+        weight = valid / np.sqrt(beat)
+        scores += weight * np.interp(lag, indices, ac)
+        weights += weight
+    scores /= np.maximum(weights, 1)
+    # Favor the faster pulse only when a half-period is nearly as strongly supported.
+    best = np.argmax(scores)
+    half = np.argmin(np.abs(periods - periods[best]/2))
+    if abs(periods[half]*2-periods[best]) < .3 and scores[half] >= .91*scores[best]:
+        best = half
+    strength = float(scores[best])
+    if strength < .14:
+        return None, 0
+    period = periods[best]
+    # Refine against distant autocorrelation peaks where one frame of error matters less.
+    weighted_sum = total_weight = 0.0
+    for beat in range(1, 33):
+        target = beat*period
+        if target >= len(ac)*.65:
+            break
+        center = round(target)
+        radius = max(2, round(period*.07))
+        peak = center-radius + int(np.argmax(ac[center-radius:center+radius+1]))
+        if abs(peak-target) >= radius or ac[peak] < .1:
+            continue
+        left, middle, right = ac[peak-1:peak+2]
+        curvature = left-2*middle+right
+        offset = .5*(left-right)/curvature if curvature < 0 else 0
+        weight = middle*beat**2
+        weighted_sum += weight*(peak+offset)/beat
+        total_weight += weight
+    if total_weight:
+        period = weighted_sum/total_weight
+    return 60*RATE/HOP/period, strength
+
+
+def measured_tempo(samples):
+    # Short frames preserve drum timing; band normalization limits bright hi-hat dominance.
+    frames = np.lib.stride_tricks.sliding_window_view(samples, 512)[::HOP]
+    mag = np.log1p(np.abs(np.fft.rfft(frames*np.hanning(512), axis=1)))
+    flux = np.maximum(np.diff(mag, axis=0), 0)
+    onset = np.zeros(len(flux))
+    for band, weight in [(slice(1, 9), .55), (slice(9, 70), .30), (slice(70, None), .15)]:
+        envelope = flux[:, band].mean(axis=1)
+        onset += weight * envelope / max(np.quantile(envelope, .98), .01)
+    return tempo(onset)
+
+
+def tagged_tempo(tags):
+    for field in ("bpm", "tbpm", "tempo", "tmpo"):
+        value = tags.get(field, "").strip().replace(",", ".")
+        if re.fullmatch(r"\d+(?:\.\d+)?", value) and 0 < float(value) <= 999:
+            return round(float(value), 2)
+    return None
 
 
 def key(chroma):
@@ -57,7 +111,7 @@ def features(samples):
     # Positive spectral flux captures attacks across the percussion spectrum.
     logmag = np.log1p(spectrum)
     onsets = np.maximum(np.diff(logmag, axis=0), 0).mean(axis=1)
-    bpm, groove = tempo(onsets)
+    bpm, groove = measured_tempo(samples)
     rms = np.sqrt(np.mean(frames[::10]**2, axis=1))
     loud = np.clip((20*np.log10(rms + 1e-8) + 42)/36, 0, 1)
     brightness = spectrum[:, freq > 1800].sum() / max(1e-8, spectrum.sum())
@@ -87,7 +141,7 @@ def analyze(path, filename, folder):
     tags = {k.lower(): str(v) for block in (info["format"], stream)
             for k, v in block.get("tags", {}).items()}
     # Sample the intro, body and outro independently to avoid artificial beat boundaries.
-    length = min(10, duration/3) if duration >= 9 else duration
+    length = min(24, duration/2) if duration >= 9 else duration
     starts = np.linspace(0, duration-length, 5) if duration >= 9 else [0]
     windows = []
     for start in starts:
@@ -100,7 +154,12 @@ def analyze(path, filename, folder):
     if not windows:
         raise ValueError("Could not decode enough audio.")
     beats = [(b,g) for b,g,*_ in windows if b]
-    bpm = max(beats, key=lambda pair: sum(g for b,g in beats if abs(b-pair[0]) <= 2))[0] if beats else None
+    bpm = tagged_tempo(tags)
+    bpm_source = "File tag" if bpm else "Audio estimate"
+    if bpm is None and beats:
+        center = max(beats, key=lambda pair: sum(g for b,g in beats if abs(b-pair[0]) < .8))[0]
+        group = [(b,g) for b,g in beats if abs(b-center) < .8]
+        bpm = round(sum(b*g for b,g in group) / sum(g for _,g in group), 1)
     name, code = key(np.sum([w[3] for w in windows], axis=0))
     curve = np.array([np.mean(w[2]) for w in windows])
     drive = np.quantile(curve, .65)
@@ -129,5 +188,5 @@ def analyze(path, filename, folder):
             if genre != "Other":
                 source = "Tempo and rhythm estimate"
     return dict(title=tags.get("title") or filename.rsplit(".", 1)[0], artist=tags.get("artist",""),
-                duration=round(duration), bpm=bpm, key=name, camelot=code, energy=energy,
+                duration=round(duration), bpm=bpm, bpmSource=bpm_source, key=name, camelot=code, energy=energy,
                 genre=genre, source=source, position=position)

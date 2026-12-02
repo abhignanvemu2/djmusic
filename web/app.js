@@ -33,10 +33,33 @@ function matchList(track, container) {
     "Same Key": !!track.camelot && track.key === t.key,
     "Camelot Compatible": compatible(track.camelot,t.camelot)
   })[rule]));
+  const distance = t => track.bpm && t.bpm ? Math.abs(track.bpm - t.bpm) : Infinity;
+  matches.sort((a,b) => distance(a) - distance(b) || a.title.localeCompare(b.title));
+  const summary = el("p", matches.length+" matching "+(matches.length === 1 ? "track" : "tracks"), "matchcount");
+  summary.setAttribute("role","status");
+  const deck = el("div",undefined,"audition");
   for (const t of matches) {
-    list.append(el("li", [t.title, t.bpm ? t.bpm+" BPM" : "BPM unknown", t.key, t.camelot, t.energy].filter(Boolean).join(" · ")));
+    const item = el("li",undefined,"candidate");
+    const info = el("div",undefined,"candidateTitle");
+    info.append(el("strong", t.title), el("span", [t.artist,t.genre].filter(Boolean).join(" · ")));
+    const stats = el("div",undefined,"candidateStats");
+    for (const value of [t.bpm ? t.bpm+" BPM" : "Unknown BPM", [t.camelot,t.key].filter(Boolean).join(" · "), t.energy+" energy"]) {
+      stats.append(el("span",value));
+    }
+    const cue = el("button","▶ Preview","cue");
+    cue.setAttribute("aria-label","Preview "+t.title);
+    cue.onclick = () => {
+      document.querySelectorAll("audio").forEach(audio=>audio.pause());
+      const audio = el("audio");
+      audio.controls = true; audio.src = "/audio/"+t.id;
+      deck.replaceChildren(el("strong","Preview · "+t.title),audio);
+      item.append(deck);
+      audio.play().catch(()=>{});
+    };
+    item.append(info,stats,cue); list.append(item);
   }
-  container.replaceChildren(matches.length ? list : el("p","No matching tracks for these choices."));
+  container.replaceChildren(summary,matches.length ? list : el("p","Try switching off a filter or importing more tracks.", "noMatches"));
+
 }
 async function edit(track, field, value) {
   try {
@@ -50,7 +73,9 @@ async function edit(track, field, value) {
 }
 function detail(track) {
   const box = el("section", undefined,"detail");
-  box.append(el("h3","Matching Tracks"));
+  const header = el("div", undefined, "matchHeader");
+  header.append(el("h3","Matching Tracks"), el("span","For "+track.title));
+  box.append(header);
   const controls = el("div",undefined,"matchOptions"), results = el("div");
   for (const rule of ["Same Energy","Same BPM","Same Key","Camelot Compatible"]) {
     const label = el("label"), input = el("input");
@@ -78,7 +103,19 @@ function detail(track) {
     label.append(select); editors.append(label);
   }
   const player = el("audio"); player.controls = true; player.preload = "none"; player.src = "/audio/"+track.id;
-  editors.append(player); box.append(editors,el("p",track.source+" · "+track.filename));
+  const tempo = el("div",undefined,"tempoTools");
+  tempo.append(el("span",(track.bpm ? track.bpm+" BPM" : "Unknown BPM")+" · "+(track.bpmSource || "Earlier estimate")));
+  if (track.bpmSource !== "rekordbox XML") {
+    const recheck = el("button","Recheck BPM");
+    recheck.onclick = async () => {
+      recheck.disabled = true; recheck.textContent = "Analyzing…";
+      try {
+        Object.assign(track,await request("/api/tempo/"+track.id,{method:"POST"})); render();
+      } catch (err) { error(err.message); recheck.disabled = false; recheck.textContent = "Recheck BPM"; }
+    };
+    tempo.append(recheck);
+  }
+  editors.append(player,tempo); box.append(editors,el("p",track.source+" · "+track.filename));
   return box;
 }
 function render() {
@@ -133,19 +170,35 @@ async function ingest(input) {
     /\.(mp3|wav|wave|flac|m4a|aac|ogg|opus|aiff?|aifc|alac|wma|mka)$/i.test(f.name));
   input.value = ""; $("errors").replaceChildren();
   if (!files.length) { $("status").textContent = "No supported music files selected."; return; }
-  state.importing = true; render(); let imported = 0;
+  state.importing = true; render(); let imported = 0, duplicates = 0;
   try {
     for (const [index,file] of files.entries()) {
       $("status").textContent = "Analyzing "+(index+1)+" of "+files.length+" · "+file.name;
       const args = new URLSearchParams({name:file.name,folder:(file.webkitRelativePath || "").split("/").slice(0,-1).join("/")});
       try {
-        state.tracks.push(await request("/api/import?"+args,{method:"PUT",body:file})); imported++; render();
+        const result = await request("/api/import?"+args,{method:"PUT",body:file});
+        if (result.duplicate) { duplicates++; continue; }
+        state.tracks.push(result); imported++; render();
       } catch (err) { error(file.name+" — "+err.message); }
     }
   } finally {
-    state.importing = false; render(); $("status").textContent = "Imported "+imported+" of "+files.length+" tracks.";
+    try { Object.assign(state,await request("/api/library")); } catch (err) { error(err.message); }
+    state.importing = false; render();
+    $("status").textContent = "Imported "+imported+" of "+files.length+" tracks. Skipped "+duplicates+" duplicates.";
   }
 }
+$("chooseXml").onclick = () => { $("importDialog").close(); $("xml").click(); };
+$("xml").onchange = async () => {
+  const file = $("xml").files[0]; $("xml").value = "";
+  if (!file) return;
+  try {
+    state.importing = true; render(); $("status").textContent = "Reading rekordbox tempos…";
+    const data = await request("/api/rekordbox",{method:"POST",body:file});
+    Object.assign(state,await request("/api/library"));
+    $("status").textContent = "Applied rekordbox BPM to "+data.matched+" tracks. Matched by filename and file size.";
+  } catch (err) { error(err.message); $("status").textContent = "Could not import rekordbox tempos."; }
+  finally { state.importing = false; render(); }
+};
 $("import").onclick = () => $("importDialog").showModal();
 $("export").onclick = () => $("exportDialog").showModal();
 $("layout").onchange = () => { $("download").href = "/api/export?layout="+$("layout").value; };
