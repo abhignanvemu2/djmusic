@@ -106,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
                     path.unlink()
                     return self.reply({"duplicate": True, "id": existing[0]})
                 track = analyze(path, filename, args.get("folder", [""])[0])
-                track.update(id=track_id, filename=filename)
+                track.update(id=track_id, filename=filename, importFolder=args.get("folder", [""])[0])
                 inserted = db.execute("INSERT INTO tracks(id,metadata,digest) VALUES (?,?,?) "
                                       "ON CONFLICT(digest) DO NOTHING",
                                       (track_id, json.dumps(track), fingerprint))
@@ -119,10 +119,50 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": message}, 422)
         self.reply(track, 201)
 
+    def track_ids(self):
+        size = int(self.headers.get("Content-Length", 0))
+        if not 0 < size <= 16*1024*1024:
+            raise ValueError("Invalid track selection.")
+        ids = json.loads(self.rfile.read(size))
+        if not isinstance(ids, list) or not ids or not all(isinstance(i,str) and re.fullmatch(r"[0-9a-f]{32}",i) for i in ids):
+            raise ValueError("Invalid track selection.")
+        return set(ids)
+
+    def send_zip(self, out, layout):
+        size = out.tell()
+        out.seek(0)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", f'attachment; filename="DJMusic-{layout}.zip"')
+        self.send_header("Content-Length", str(size))
+        self.end_headers()
+        shutil.copyfileobj(out, self.wfile)
+
     def do_POST(self):
         if not self.writable():
             return
         try:
+            url = urlsplit(self.path)
+            if url.path == "/api/export":
+                ids = self.track_ids()
+                layout = parse_qs(url.query).get("layout", [""])[0]
+                with tempfile.TemporaryFile() as out:
+                    with analysis_slots, database() as db:
+                        tracks = [json.loads(meta) for tid,meta in db.execute(
+                            "SELECT id, metadata FROM tracks WHERE duplicate_of IS NULL ORDER BY rowid") if tid in ids]
+                        if len(tracks) != len(ids):
+                            return self.reply({"error":"Library changed. Refresh and export again."}, 409)
+                        make_zip(out, tracks, layout)
+                    self.send_zip(out, layout)
+                return
+            if self.path in ("/api/clear-exported", "/api/reset"):
+                ids = self.track_ids() if self.path == "/api/clear-exported" else None
+                with analysis_slots:
+                    remove_tracks(ids)
+                return self.reply({"cleared": True})
+            if re.fullmatch(r"/api/classify/[0-9a-f]{32}", self.path):
+                with analysis_slots:
+                    return self.reply(reclassify(self.path.rsplit("/",1)[-1]))
             if self.path == "/api/rekordbox":
                 size = int(self.headers.get("Content-Length", 0))
                 if not 0 < size <= 64*1024*1024:
@@ -177,6 +217,8 @@ class Handler(BaseHTTPRequestHandler):
                     value = prior[0] if prior else value
                     db.execute("INSERT OR IGNORE INTO genres VALUES (?)", (value,))
                     track["source"] = "Your selection"
+                if field == "position":
+                    track["positionReason"] = "Your selection"
                 track[field] = value
                 db.execute("UPDATE tracks SET metadata=? WHERE id=?", (json.dumps(track), track_id))
             self.reply(track)
@@ -198,14 +240,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"error": "Import music and choose a layout."}, 400)
             with tempfile.TemporaryFile() as out:
                 make_zip(out, tracks, layout)
-                size = out.tell()
-                out.seek(0)
-                self.send_response(200)
-                self.send_header("Content-Type", "application/zip")
-                self.send_header("Content-Disposition", f'attachment; filename="DJMusic-{layout}.zip"')
-                self.send_header("Content-Length", str(size))
-                self.end_headers()
-                shutil.copyfileobj(out, self.wfile)
+                self.send_zip(out, layout)
             return
         if re.fullmatch(r"/audio/[0-9a-f]{32}", url.path):
             track_id = url.path.split("/")[-1]
@@ -249,6 +284,47 @@ class Handler(BaseHTTPRequestHandler):
                 remaining -= len(chunk)
 
 
+def reclassify(track_id):
+    with database() as db:
+        row = db.execute("SELECT metadata FROM tracks WHERE id=?", (track_id,)).fetchone()
+        if not row:
+            raise ValueError("Track no longer exists.")
+        old = json.loads(row[0])
+        folder = old.get("importFolder", old["genre"] if old["source"] == "Source folder" else "")
+        result = analyze(DATA/track_id, old["filename"], folder)
+        db.execute("BEGIN IMMEDIATE")
+        current = json.loads(db.execute("SELECT metadata FROM tracks WHERE id=?", (track_id,)).fetchone()[0])
+        current.update(energy=result["energy"], openingRank=result["openingRank"])
+        if current.get("positionReason") != "Your selection":
+            current.update(position=result["position"], positionReason=result["positionReason"])
+        if current["source"] != "Your selection":
+            current.update(genre=result["genre"], source=result["source"])
+        db.execute("UPDATE tracks SET metadata=? WHERE id=?", (json.dumps(current),track_id))
+    return current
+
+
+def drain_removed():
+    # Queue deletions in the same transaction as removing the library records.
+    # Windows may temporarily lock a file being auditioned in another tab.
+    with database() as db:
+        for (track_id,) in db.execute("SELECT id FROM removed_files").fetchall():
+            try:
+                (DATA/track_id).unlink(missing_ok=True)
+            except PermissionError:
+                continue
+            db.execute("DELETE FROM removed_files WHERE id=?", (track_id,))
+
+
+def remove_tracks(ids):
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = db.execute("SELECT id,duplicate_of FROM tracks").fetchall()
+        removed = [(tid,) for tid,parent in rows if ids is None or tid in ids or parent in ids]
+        db.executemany("INSERT OR IGNORE INTO removed_files VALUES (?)", removed)
+        db.executemany("DELETE FROM tracks WHERE id=?", removed)
+    drain_removed()
+
+
 def sync_rekordbox(content):
     root = ET.fromstring(content)
     collection = root.find("COLLECTION")
@@ -288,6 +364,7 @@ def initialize():
     DATA.mkdir(parents=True, exist_ok=True)
     with database() as db:
         db.execute("CREATE TABLE IF NOT EXISTS tracks(id TEXT PRIMARY KEY, metadata TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS removed_files(id TEXT PRIMARY KEY)")
         db.execute("CREATE TABLE IF NOT EXISTS genres(name TEXT PRIMARY KEY COLLATE NOCASE)")
 
         db.execute("BEGIN IMMEDIATE")
@@ -308,6 +385,8 @@ def initialize():
                 db.execute("UPDATE tracks SET duplicate_of=? WHERE id=?", (first[0], track_id))
             else:
                 db.execute("UPDATE tracks SET digest=? WHERE id=?", (fingerprint, track_id))
+
+    drain_removed()
 
 
 if __name__ == "__main__":

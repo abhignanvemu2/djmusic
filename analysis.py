@@ -12,7 +12,12 @@ GENRES = ["Afro House", "Afro Tech", "Organic House", "Deep House", "Melodic Hou
           "Hard Techno", "Industrial Techno", "Peak-Time Techno", "Hypnotic Techno",
           "Minimal Techno", "Trance", "Drum & Bass", "Amapiano", "Funky House",
           "Disco House", "Bass House", "Minimal / Deep Tech", "Hardgroove Techno",
-          "Psytrance", "UK Garage", "Breakbeat", "Other"]
+          "Psytrance", "UK Garage", "Breakbeat", "Acid Techno", "Dub Techno",
+          "Raw Techno", "Detroit Techno", "Acid House", "Soulful House", "Classic House",
+          "Tribal House", "Jackin House", "Electro House", "Minimal House", "Hard House",
+          "Nu Disco", "Indie Dance", "Electronica", "Downtempo", "Ambient", "Dubstep",
+          "Jungle", "Hard Trance", "Uplifting Trance", "Progressive Trance",
+          "Hardstyle", "Hard Dance", "Electro", "Garage House", "Other"]
 POSITIONS = ["Opening", "Peak Time", "Closing"]
 NOTES = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"]
 MAJOR = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1]
@@ -121,11 +126,78 @@ def features(samples):
     peaks = (mean == maximum_filter1d(mean, 5)) & (freq > 48) & (freq < 3000)
     notes = np.rint(69 + 12*np.log2(freq[peaks]/440)).astype(int) % 12
     chroma = np.bincount(notes, weights=mean[peaks], minlength=12)
-    return bpm, groove, drive, chroma, attack
+    # Count beats carrying a low-frequency attack at a consistent phase.
+    kick_grid = 0.0
+    if bpm:
+        bass = np.maximum(np.diff(logmag[:, (freq >= 35) & (freq < 155)], axis=0), 0).mean(axis=1)
+        period = 60*RATE/(HOP*bpm)
+        peaks, _ = signal.find_peaks(bass, distance=max(1,int(period*.35)),
+                                     prominence=max(.012, np.quantile(bass,.90)*.35))
+        if len(peaks) >= 3:
+            phases = np.exp(2j*np.pi*peaks/period)
+            kick_grid = abs(phases.mean()) * min(1, len(peaks)*period/len(bass))
+    return bpm, groove, drive, chroma, attack, kick_grid
 
 
 def normalized(name):
     return re.sub(r"[^a-z0-9]+", " ", name.lower().replace("&", " and ")).strip()
+
+
+def set_suggestion(curve, attacks, grooves):
+    body = curve[1:-1] if len(curve) >= 3 else curve
+    drive = float(np.median(body))
+    attack = float(np.median(attacks))
+    groove = float(np.median(grooves))
+    # Mastering loudness alone should not make the body of a track peak-time.
+    impact = .70*drive + .18*attack + .12*min(1, groove)
+    energy = "High" if impact >= .72 else "Medium" if impact >= .46 else "Low"
+    # Look for a sustained release before the outro. A mix-out fade is commonplace.
+    winding_down = (len(curve) >= 5 and max(curve[1:3])-curve[-2] >= .10
+                    and curve[-1] <= curve[-2]+.025 and curve[-2] < .68)
+    if energy == "High":
+        position, reason = "Peak Time", "Sustained intensity and strong attacks through the body."
+    elif winding_down:
+        position, reason = "Closing", "Intensity eases before the outro and stays lower at the end."
+    else:
+        position, reason = "Opening", "The main groove leaves room to raise the intensity."
+    return energy, position, reason, round(float(.6*curve[0]+.4*impact), 4)
+
+
+ALIASES = {"hardtechno": "Hard Techno", "schranz": "Hard Techno", "techno hard": "Hard Techno",
+           "peak time driving": "Peak-Time Techno", "raw deep hypnotic": "Hypnotic Techno",
+           "hardgroove": "Hardgroove Techno", "hard groove": "Hardgroove Techno", "dnb": "Drum & Bass",
+           "drum n bass": "Drum & Bass", "ukg": "UK Garage", "psy trance": "Psytrance",
+           "deep tech": "Minimal / Deep Tech",
+           "afrotech": "Afro Tech", "afrohouse": "Afro House", "nudisco": "Nu Disco"}
+
+
+def suggest_genre(tag, folder, filename, bpm, groove, kick_grid, energy):
+    terms = {normalized(g): g for g in GENRES if g != "Other"}
+    terms.update(ALIASES)
+    candidates = []
+    for hint, source in [(tag, "Embedded genre"), (folder, "Source folder"), (filename, "Filename")]:
+        hay = " "+normalized(hint)+" "
+        for term, genre in terms.items():
+            if " "+term+" " in hay:
+                candidates.append((genre, source, len(term)))
+    if candidates:
+        first_source = candidates[0][1]
+        best = max((c for c in candidates if c[1] == first_source), key=lambda c:c[2])
+        if best[0] in ("House", "Techno", "Trance"):
+            related = [c for c in candidates if c[0].endswith(" "+best[0])]
+            if related:
+                best = max(related, key=lambda c:c[2])
+        return best[:2]
+    if bpm and groove >= .15:
+        if kick_grid >= .50 and 140 <= bpm <= 185 and energy == "High":
+            return "Hard Techno", "Fast, intense four-on-the-floor estimate"
+        if kick_grid >= .45 and 129 <= bpm <= 170:
+            return "Techno", "Steady kick pattern and tempo estimate"
+        if 165 <= bpm <= 185 and kick_grid < .45:
+            return "Drum & Bass", "Broken rhythm and tempo estimate"
+        if kick_grid >= .40 and 115 <= bpm < 129:
+            return "House", "Steady kick pattern and tempo estimate"
+    return "Other", "Review suggested"
 
 
 def analyze(path, filename, folder):
@@ -162,31 +234,11 @@ def analyze(path, filename, folder):
         bpm = round(sum(b*g for b,g in group) / sum(g for _,g in group), 1)
     name, code = key(np.sum([w[3] for w in windows], axis=0))
     curve = np.array([np.mean(w[2]) for w in windows])
-    drive = np.quantile(curve, .65)
-    energy = "High" if drive >= .73 else "Medium" if drive >= .49 else "Low"
-    resolve = max(curve) - curve[-1]
-    position = "Closing" if resolve > .14 and curve.argmax() > 0 else (
-        "Peak Time" if energy == "High" or (drive > .63 and max(curve)-curve[0] > .12)
-        else "Opening")
-    genre, source = "Other", "Review suggested"
-    for hint, label in [(tags.get("genre", ""), "Embedded genre"), (folder, "Source folder"),
-                        (filename, "Filename")]:
-        hay = " " + normalized(hint) + " "
-        match = next((g for g in sorted(GENRES, key=len, reverse=True)
-                      if " "+normalized(g)+" " in hay), None)
-        if match:
-            genre, source = match, label
-            break
-    else:
-        if bpm and np.median([w[1] for w in windows]) > .22:
-            if 115 <= bpm <= 129:
-                genre = "House"
-            elif 130 <= bpm <= 150:
-                genre = "Techno"
-            elif 165 <= bpm <= 185:
-                genre = "Drum & Bass"
-            if genre != "Other":
-                source = "Tempo and rhythm estimate"
+    energy, position, reason, opening_rank = set_suggestion(curve, [w[4] for w in windows],
+                                                           [w[1] for w in windows])
+    genre, source = suggest_genre(tags.get("genre",""), folder, filename, bpm,
+                                  np.median([w[1] for w in windows]),
+                                  np.median([w[5] for w in windows]), energy)
     return dict(title=tags.get("title") or filename.rsplit(".", 1)[0], artist=tags.get("artist",""),
                 duration=round(duration), bpm=bpm, bpmSource=bpm_source, key=name, camelot=code, energy=energy,
-                genre=genre, source=source, position=position)
+                genre=genre, source=source, position=position, positionReason=reason, openingRank=opening_rank)

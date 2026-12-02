@@ -20,3 +20,5 @@
 .matches{border-top:1px solid var(--line);padding-top:16px}
 .tempoTools button{padding:4px 8px;justify-self:start;font-size:12px}
 @media(max-width:760px){.matchlist .candidate{grid-template-columns:minmax(0,1fr) auto}.candidateStats{grid-column:1/-1;grid-row:2}.cue{grid-row:1;grid-column:2}.matches select{max-width:100%}}
+.libraryTools{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}
+.libraryTools #clearLibrary{margin-left:auto}

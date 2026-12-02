@@ -23,6 +23,14 @@ Open **http://127.0.0.1:8765**. On macOS or Linux, install FFmpeg and use `pytho
 3. Browse **Genre folders** or **Set position**. Expand a track to change either assignment or create a custom genre. Each edit is saved immediately.
 4. **Export ZIP** includes the entire imported library using the selected layout and the current assignments. Folder names are made filesystem-safe (for example, Minimal / Deep Tech becomes Minimal - Deep Tech). Duplicate filenames within a folder receive numbered suffixes.
 
+## Review a collection and finish a gig
+
+Choose **Recheck genres & set positions** to update tracks imported by an earlier version. Keep the tab open while the recheck runs. Current manual assignments and previously edited genres are preserved. Older versions did not record which set positions were edited manually, so review those placements after rechecking.
+
+**Find an opening track** opens the Opening folder and selects a suggested starting track, ranked by its intro and body intensity. If no track qualifies, the folder stays empty. Each rechecked track has a short explanation in its details. Hard Techno suggestions can come from metadata, aliases such as Schranz, or fast and sustained four-on-the-floor percussion with high intensity. These classifications are listening suggestions.
+
+**Save ZIP and clear tracks** exports the current library. Browsers with a save picker clear the exported tracks after the ZIP has been written. Other browsers ask you to confirm the download finished. **Reset library** clears the imported songs and their saved assignments without exporting. Both actions remove DJMusic's own copies, including hidden duplicate imports. Your source files stay in their original folders.
+
 ## Match the BPM in rekordbox
 
 After importing your music, choose **Import music → Import rekordbox BPM (.xml)** and select your exported rekordbox collection. DJMusic applies the XML average BPM to existing tracks that have a unique filename and file-size match. Ambiguous or unmatched tracks keep their current value. Repeat after adding music or editing your grid in rekordbox. The XML supplies the displayed track tempo, including decimals. Variable-tempo beat grids are outside the scope of this import.

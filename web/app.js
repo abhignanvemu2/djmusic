@@ -115,7 +115,7 @@ function detail(track) {
     };
     tempo.append(recheck);
   }
-  editors.append(player,tempo); box.append(editors,el("p",track.source+" · "+track.filename));
+  editors.append(player,tempo); box.append(editors,el("p",(track.positionReason || "Earlier set suggestion")+" · "+track.source+" · "+track.filename));
   return box;
 }
 function render() {
@@ -140,10 +140,12 @@ function render() {
     (!state.folder || t[field] === state.folder) &&
     (!$("bpm").value || t.bpm === Number($("bpm").value)) &&
     (!key || t.key === key) && (!$("energy").value || t.energy === $("energy").value));
+  if (state.view === "Position" && state.folder === "Opening") visible.sort(byOpening);
   $("heading").textContent = state.folder || "All tracks";
   $("count").textContent = visible.length+" / "+state.tracks.length+" tracks";
   $("export").disabled = !state.tracks.length || state.importing;
   $("import").disabled = state.importing;
+  for (const id of ["starter","classify","clearLibrary"]) $(id).disabled = $("export").disabled;
   const list = $("list"); list.replaceChildren();
   if (!visible.length) {
     const empty = el("div",undefined,"empty");
@@ -201,8 +203,85 @@ $("xml").onchange = async () => {
 };
 $("import").onclick = () => $("importDialog").showModal();
 $("export").onclick = () => $("exportDialog").showModal();
-$("layout").onchange = () => { $("download").href = "/api/export?layout="+$("layout").value; };
-$("download").onclick = () => $("exportDialog").close();
+function byOpening(a,b) {
+  return (a.openingRank ?? 2) - (b.openingRank ?? 2) || a.title.localeCompare(b.title);
+}
+$("starter").onclick = () => {
+  const first = state.tracks.filter(t=>t.position === "Opening").sort(byOpening)[0];
+  state.view = "Position"; state.folder = "Opening"; state.selected = first?.id || "";
+  for (const id of ["bpm","key","energy"]) $(id).value = "";
+  state.matching = new Set(["Same Energy"]);
+  render();
+  $("status").textContent = first ? "Try "+first.title+" first. "+(first.positionReason || "Recheck the library for updated suggestions.") :
+    "No opening tracks suggested. Recheck older tracks or assign an opener after listening.";
+  document.querySelector(".row[aria-expanded=true]")?.scrollIntoView({block:"center"});
+};
+$("classify").onclick = async () => {
+  if (!confirm("Recheck genre, energy and set position for all tracks? Earlier versions did not record manual set-position edits, so those positions may change.")) return;
+  state.importing = true; render();
+  let done = 0;
+  try {
+    const tracks = [...state.tracks];
+    for (const [i,t] of tracks.entries()) {
+      $("status").textContent = "Rechecking "+(i+1)+" of "+tracks.length+" · "+t.title;
+      try { Object.assign(t,await request("/api/classify/"+t.id,{method:"POST"})); done++; }
+      catch (err) { error(t.title+" — "+err.message); }
+    }
+    $("status").textContent = "Rechecked "+done+" of "+tracks.length+" tracks. "+
+      state.tracks.filter(t=>t.position === "Opening").length+" in Opening.";
+  } finally { state.importing = false; render(); }
+};
+async function clearTracks(ids) {
+  document.querySelectorAll("audio").forEach(a=>{a.pause(); a.removeAttribute("src"); a.load();});
+  await request(ids ? "/api/clear-exported" : "/api/reset", {method:"POST",body:ids ? JSON.stringify(ids) : null});
+  state.tracks = ids ? state.tracks.filter(t=>!ids.includes(t.id)) : [];
+  state.selected = ""; state.view = "Library"; state.folder = "";
+  for (const id of ["bpm","key","energy"]) $(id).value = "";
+  Object.assign(state,await request("/api/library"));
+}
+$("clearLibrary").onclick = async () => {
+  if (!confirm("Remove all imported songs and their assignments from DJMusic? Your original music folder stays on your drive.")) return;
+  state.importing = true; render();
+  try { await clearTracks(null); $("status").textContent = "Library cleared."; }
+  catch (err) { error(err.message); }
+  finally { state.importing = false; render(); }
+};
+let downloadedIds = [];
+$("saved").onclick = async () => {
+  $("saved").disabled = true;
+  try {
+    await clearTracks(downloadedIds); $("savedDialog").close();
+    $("status").textContent = "Exported tracks cleared.";
+  } catch (err) { error(err.message); }
+  finally { $("saved").disabled = false; render(); }
+};
+$("download").onclick = async () => {
+  const layout = $("layout").value, name = "DJMusic-"+layout+".zip";
+  const ids = state.tracks.map(t=>t.id);
+  $("exportDialog").close(); state.importing = true; render();
+  try {
+    const handle = window.showSaveFilePicker ? await window.showSaveFilePicker({suggestedName:name,
+      types:[{description:"ZIP archive",accept:{"application/zip":[".zip"]}}]}) : null;
+    $("status").textContent = "Preparing ZIP for "+ids.length+" tracks…";
+    const response = await fetch("/api/export?layout="+layout,{method:"POST",body:JSON.stringify(ids)});
+    if (!response.ok) throw new Error("Export failed. Your tracks are still available.");
+    if (handle) {
+      await response.body.pipeTo(await handle.createWritable());
+      await clearTracks(ids);
+      $("status").textContent = "ZIP saved. Exported tracks cleared.";
+    } else {
+      const url = URL.createObjectURL(await response.blob());
+      const link = el("a"); link.href = url; link.download = name;
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+      downloadedIds = ids; $("savedDialog").showModal();
+      $("status").textContent = "Download started. Confirm once the ZIP is saved.";
+    }
+  } catch (err) {
+    $("status").textContent = err.name === "AbortError" ? "Export canceled." : "Could not complete export and cleanup.";
+    if (err.name !== "AbortError") error(err.message);
+  } finally { state.importing = false; render(); }
+};
 for (const [button,input] of [["chooseFolder","directory"],["chooseFiles","files"]]) {
   $(button).onclick = () => { $("importDialog").close(); $(input).click(); };
   $(input).onchange = () => ingest($(input));
