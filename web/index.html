@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DJMusic · Set organizer</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><span class="logo" aria-hidden="true">◉</span><strong>DJMusic</strong><span class="subtitle">Set organizer</span></header>
+<main>
+<section class="hero"><div><small>DJ WORKSPACE</small><h1>Record library<span>.</span></h1></div><div class="actions"><button id="import" class="primary">＋ Import music</button><button id="export" disabled>Export ZIP ↗</button></div></section>
+<nav aria-label="Library view"><button data-view="Library" aria-pressed="true">All tracks</button><button data-view="Genre">Genre folders</button><button data-view="Position">Set position</button></nav>
+<div id="folders"></div>
+<section class="panel"><div class="panelhead"><h2 id="heading">All tracks</h2><span id="count"></span></div>
+<div id="filters"><label>BPM <input id="bpm" type="number" min="1" placeholder="Any BPM"></label><label>Musical key <select id="key"></select></label><label>Energy <select id="energy"></select></label><button id="reset">Reset</button></div>
+<div id="list"></div></section>
+<p id="status" role="status"></p><ul id="errors" aria-live="polite"></ul>
+</main>
+<dialog id="importDialog"><h2>Import music</h2><p>Choose a folder to include its subfolders, or pick individual tracks.</p><div class="choices"><button id="chooseFolder">Choose folder ↗</button><button id="chooseFiles">Choose tracks ↗</button></div><button class="dismiss">Close</button></dialog>
+<input id="files" type="file" accept="audio/*,.aif,.aiff,.flac,.m4a,.opus" multiple hidden><input id="directory" type="file" webkitdirectory multiple hidden>
+<dialog id="exportDialog"><h2>Export your library</h2><p>Download the original music files with your current folder assignments.</p><label>Folder layout<select id="layout"><option value="genre">By Genre</option><option value="position">By Set Position</option><option value="nested">By Set Position → Genre</option></select></label><div class="choices"><a class="primary button" id="download" href="/api/export?layout=genre" download>Download ZIP ↓</a><button class="dismiss">Cancel</button></div></dialog>
+<dialog id="customDialog"><form id="customForm"><h2>Custom genre folder</h2><label>Folder name<input id="custom" required maxlength="80" autocomplete="off"></label><div class="choices"><button class="primary">Create and move track</button><button type="button" class="dismiss">Cancel</button></div></form></dialog>
+<script src="/app.js" defer></script></body></html>
