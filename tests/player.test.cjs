@@ -36,6 +36,13 @@ test("view changes keep one transport and seeking and switching use that transpo
   list.children[0].children[0].onclick();
   assert.equal(audio.src,"/audio/one");
   audio.currentTime = 37;
+  for (const expanded of [true,false]) {
+    list.children[1].children[1].onclick();
+    assert.equal(list.children[1].children[1]["aria-expanded"],expanded);
+    assert.equal(audio.src,"/audio/one");
+    assert.equal(audio.paused,false);
+    assert.equal(audio.currentTime,37);
+  }
   view.onclick();
   vm.runInContext("state.importing=true; render();",ctx);
   assert.equal(audio.currentTime,37); assert.equal(audio.paused,false);

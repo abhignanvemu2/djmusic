@@ -94,8 +94,6 @@ const player = (() => {
   audio.addEventListener("error",()=>{if (track) get("deckMessage").textContent = "This browser could not play the audio.";sync();});
   new ResizeObserver(draw).observe(canvas);
   return {
-    start,
-    playingOther: t => !!track && track.id !== t.id && !audio.paused,
     button(t) {
       const b = document.createElement("button"); b.className = "cue playCue";
       b.dataset.track = t.id; b.dataset.title = t.title;

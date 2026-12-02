@@ -155,7 +155,6 @@ function render() {
       el("span",[t.key,t.camelot].filter(Boolean).join(" · "),"metric"),el("span",t.energy+" energy","metric"));
     row.setAttribute("aria-expanded", state.selected === t.id);
     row.onclick = () => {
-      if (state.selected !== t.id && player.playingOther(t)) player.start(t);
       state.selected = state.selected === t.id ? "" : t.id;
       state.matching = new Set(["Same Energy"]); render();
     };
