@@ -23,6 +23,12 @@ Open **http://127.0.0.1:8765**. On macOS or Linux, install FFmpeg and use `pytho
 3. Browse **Genre folders** or **Set position**. Expand a track to change either assignment or create a custom genre. Each edit is saved immediately.
 4. **Export ZIP** includes the entire imported library using the selected layout and the current assignments. Folder names are made filesystem-safe (for example, Minimal / Deep Tech becomes Minimal - Deep Tech). Duplicate filenames within a folder receive numbered suffixes.
 
+## Energy ratings and large folders
+
+New imports show a 1–10 estimate of intensity. Drum-hit density, spectral changes, brightness, pulse, kick regularity and loudness contribute to the score. The main sections carry more weight than an isolated drop or fade. **Same Energy** matches the exact score. For older imports, choose **Score existing tracks** once to analyze their saved audio and preserve their assignments.
+
+Search by title, artist or original filename. Filters apply before pagination. Library pages contain 25 tracks and match pages contain 10. Keep the tab open during large imports. The queue submits at most two files at once and reports completed tracks, duplicates and failures. Completed tracks are saved individually, so selecting the folder again skips files already analyzed.
+
 ## Review a collection and finish a gig
 
 Choose **Recheck genres & set positions** to update tracks imported by an earlier version. Keep the tab open while the recheck runs. Current manual assignments and previously edited genres are preserved. Older versions did not record which set positions were edited manually, so review those placements after rechecking.

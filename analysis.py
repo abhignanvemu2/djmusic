@@ -4,7 +4,7 @@ import re
 import subprocess
 
 import numpy as np
-from scipy import signal
+from scipy import fft, signal
 from scipy.ndimage import maximum_filter1d
 
 GENRES = ["Afro House", "Afro Tech", "Organic House", "Deep House", "Melodic House",
@@ -75,10 +75,19 @@ def tempo(onsets):
     return 60*RATE/HOP/period, strength
 
 
-def measured_tempo(samples):
-    # Short frames preserve drum timing; band normalization limits bright hi-hat dominance.
-    frames = np.lib.stride_tricks.sliding_window_view(samples, 512)[::HOP]
-    mag = np.log1p(np.abs(np.fft.rfft(frames*np.hanning(512), axis=1)))
+WINDOWS = {size: np.hanning(size).astype(np.float32) for size in (512, FRAME)}
+
+
+def magnitude(samples, size):
+    frames = np.lib.stride_tricks.sliding_window_view(samples, size)[::HOP]
+    return np.abs(fft.rfft(frames*WINDOWS[size], axis=1))
+
+
+def measured_tempo(samples, short_spectrum=None):
+    # Reuse the small-frame transform for tempo and energy analysis.
+    if short_spectrum is None:
+        short_spectrum = magnitude(samples, 512)
+    mag = np.log1p(short_spectrum)
     flux = np.maximum(np.diff(mag, axis=0), 0)
     onset = np.zeros(len(flux))
     for band, weight in [(slice(1, 9), .55), (slice(9, 70), .30), (slice(70, None), .15)]:
@@ -109,14 +118,38 @@ def key(chroma):
     return (name, code) if score > 0.4 else ("Unknown", "")
 
 
+def section_energy(samples, mag, brightness, groove, kick_grid):
+    # Normalize the attack detector to a section's level. A louder master alone
+    # should not turn a sparse arrangement into a peak-energy track.
+    rms = np.sqrt(np.mean(samples**2))
+    if rms < 1e-5:
+        return 0.0
+    flux = np.maximum(np.diff(np.log1p(mag/max(rms, .01)), axis=0), 0).mean(axis=1)
+    prominences = max(.025, np.median(flux)*1.5)
+    hits, _ = signal.find_peaks(flux, distance=6, prominence=prominences)
+    density = min(1, len(hits)*RATE/len(samples)/8)
+    activity = min(1, float(np.mean(flux))/.11)
+    level = np.clip((20*np.log10(rms)+46)/40, 0, 1)
+    return float(.34*density + .22*activity + .14*min(1,brightness*3)
+                 + .12*np.clip(groove,0,1) + .08*kick_grid + .10*level)
+
+
+def energy_score(sections):
+    # Weight the typical body more than an isolated drop or quiet mix-out.
+    body = sections[1:-1] if len(sections) >= 3 else sections
+    intensity = .7*np.median(body) + .3*np.quantile(body, .8)
+    return int(np.clip(1 + np.floor(10*intensity), 1, 10))
+
+
 def features(samples):
     frames = np.lib.stride_tricks.sliding_window_view(samples, FRAME)[::HOP]
-    spectrum = np.abs(np.fft.rfft(frames * np.hanning(FRAME), axis=1))
+    spectrum = magnitude(samples, FRAME)
     freq = np.fft.rfftfreq(FRAME, 1/RATE)
     # Positive spectral flux captures attacks across the percussion spectrum.
     logmag = np.log1p(spectrum)
     onsets = np.maximum(np.diff(logmag, axis=0), 0).mean(axis=1)
-    bpm, groove = measured_tempo(samples)
+    short_spectrum = magnitude(samples, 512)
+    bpm, groove = measured_tempo(samples, short_spectrum)
     rms = np.sqrt(np.mean(frames[::10]**2, axis=1))
     loud = np.clip((20*np.log10(rms + 1e-8) + 42)/36, 0, 1)
     brightness = spectrum[:, freq > 1800].sum() / max(1e-8, spectrum.sum())
@@ -136,7 +169,7 @@ def features(samples):
         if len(peaks) >= 3:
             phases = np.exp(2j*np.pi*peaks/period)
             kick_grid = abs(phases.mean()) * min(1, len(peaks)*period/len(bass))
-    return bpm, groove, drive, chroma, attack, kick_grid
+    return bpm, groove, drive, chroma, attack, kick_grid, section_energy(samples, short_spectrum, brightness, groove, kick_grid)
 
 
 def normalized(name):
@@ -277,4 +310,5 @@ def analyze(path, filename, folder):
                                   np.median([w[5] for w in windows]), energy)
     return dict(title=tags.get("title") or filename.rsplit(".", 1)[0], artist=tags.get("artist",""),
                 duration=round(duration), bpm=bpm, bpmSource=bpm_source, key=name, camelot=code, energy=energy,
+                energyScore=energy_score([w[6] for w in windows]),
                 genre=genre, source=source, position=position, positionReason=reason, openingRank=opening_rank)

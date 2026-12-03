@@ -31,6 +31,19 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual((track["key"], track["camelot"]), ("A minor", "8A"))
             self.assertEqual(track["genre"], "Deep House")
 
+    def test_energy_depends_on_rhythm_and_resists_gain_changes(self):
+        t = np.arange(analysis.RATE*12)/analysis.RATE
+        tone = .12*np.sin(2*np.pi*220*t)
+        kick = .7*np.exp(-(t%(60/128))*48)*np.cos(2*np.pi*65*(t%(60/128)))
+        hats = .4*np.exp(-(t%(60/128/4))*65)*np.sin(2*np.pi*3200*t)
+        def score(audio):
+            return analysis.energy_score([analysis.features(audio.astype(np.float32))[-1]])
+        self.assertEqual(score(np.zeros_like(t)),1)
+        full = score(tone+kick+hats)
+        self.assertGreater(full,score(tone)+2)
+        self.assertLessEqual(full,10)
+        self.assertLessEqual(abs(full-score((tone+kick+hats)*.5)),1)
+
     def test_export_layouts_and_collisions(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(server, "DATA", Path(tmp)):
             tracks = []

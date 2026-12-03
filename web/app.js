@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const state = {tracks: [], genres: [], positions: [], view: "Library", folder: "", selected: "",
-  matching: new Set(["Same Energy"]), importing: false, customTrack: ""};
+  matching: new Set(["Same Energy"]), importing: false, customTrack: "", page: 1, matchPage: 1, loading: true};
 function el(tag, content, cls) {
   const node = document.createElement(tag);
   if (content !== undefined) node.textContent = content;
@@ -20,15 +20,31 @@ async function request(url, config) {
   if (!response.ok) throw new Error(data.error || "Request failed.");
   return data;
 }
+function energyLabel(track) {
+  return Number.isInteger(track.energyScore) ? "Energy "+track.energyScore+"/10" :
+    (track.energy || "Unknown")+" · score pending";
+}
 function compatible(a,b) {
   if (!a || !b) return false;
   const x = Number(a.slice(0,-1)), y = Number(b.slice(0,-1));
   return x === y || (a.at(-1) === b.at(-1) && [1,11].includes(Math.abs(x-y)));
 }
+function pageControls(total, size, page, change) {
+  const pages = Math.ceil(total/size), group = el("div",undefined,"pager");
+  if (pages <= 1) return group;
+  for (const [text,target] of [["Previous",page-1],["Next",page+1]]) {
+    if (text === "Next") group.append(el("span","Page "+page+" of "+pages));
+    const button = el("button",text);
+    button.disabled = target < 1 || target > pages;
+    button.onclick = () => change(target);
+    group.append(button);
+  }
+  return group;
+}
 function matchList(track, container) {
   const list = el("ul", undefined, "matchlist");
   const matches = state.tracks.filter(t => t.id !== track.id && [...state.matching].every(rule => ({
-    "Same Energy": track.energy === t.energy,
+    "Same Energy": Number.isInteger(track.energyScore) && track.energyScore === t.energyScore,
     "Same BPM": track.bpm != null && track.bpm === t.bpm,
     "Same Key": !!track.camelot && track.key === t.key,
     "Camelot Compatible": compatible(track.camelot,t.camelot)
@@ -37,19 +53,20 @@ function matchList(track, container) {
   matches.sort((a,b) => distance(a) - distance(b) || a.title.localeCompare(b.title));
   const summary = el("p", matches.length+" matching "+(matches.length === 1 ? "track" : "tracks"), "matchcount");
   summary.setAttribute("role","status");
-  for (const t of matches) {
+  state.matchPage = Math.min(state.matchPage, Math.max(1, Math.ceil(matches.length/10)));
+  for (const t of matches.slice((state.matchPage-1)*10,state.matchPage*10)) {
     const item = el("li",undefined,"candidate");
     const info = el("div",undefined,"candidateTitle");
     info.append(el("strong", t.title), el("span", [t.artist,t.genre].filter(Boolean).join(" · ")));
     const stats = el("div",undefined,"candidateStats");
-    for (const value of [t.bpm ? t.bpm+" BPM" : "Unknown BPM", [t.camelot,t.key].filter(Boolean).join(" · "), t.energy+" energy"]) {
+    for (const value of [t.bpm ? t.bpm+" BPM" : "Unknown BPM", [t.camelot,t.key].filter(Boolean).join(" · "), energyLabel(t)]) {
       stats.append(el("span",value));
     }
     const cue = player.button(t);
     item.append(info,stats,cue); list.append(item);
   }
   container.replaceChildren(summary,matches.length ? list : el("p","Try switching off a filter or importing more tracks.", "noMatches"));
-
+  container.append(pageControls(matches.length,10,state.matchPage,page=>{state.matchPage=page;matchList(track,container);}));
 }
 async function edit(track, field, value) {
   try {
@@ -66,13 +83,14 @@ function detail(track) {
   const header = el("div", undefined, "matchHeader");
   header.append(el("h3","Matching Tracks"), el("span","For "+track.title));
   box.append(header);
+  if (!Number.isInteger(track.energyScore)) box.append(el("p","Use Score existing tracks to enable Same Energy matching for this song."));
   const controls = el("div",undefined,"matchOptions"), results = el("div");
   for (const rule of ["Same Energy","Same BPM","Same Key","Camelot Compatible"]) {
     const label = el("label"), input = el("input");
     input.type = "checkbox"; input.checked = state.matching.has(rule);
     input.onchange = () => {
       if (input.checked) state.matching.add(rule); else state.matching.delete(rule);
-      matchList(track,results);
+      state.matchPage = 1; matchList(track,results);
     };
     label.append(input,rule); controls.append(label);
   }
@@ -113,13 +131,15 @@ function render() {
   const field = state.view === "Genre" ? "genre" : "position";
   if (state.view !== "Library") {
     const grid = el("div",undefined,"foldergrid");
+    const totals = new Map();
+    for (const t of state.tracks) totals.set(t[field],(totals.get(t[field]) || 0)+1);
     const names = state.view === "Genre" ? state.genres : ["All positions", ...state.positions];
     for (const name of names) {
       const folder = name === "All positions" && state.view === "Position" ? "" : name;
       const button = el("button",name,"folder");
       button.setAttribute("aria-pressed", folder === state.folder);
-      button.append(el("span",state.tracks.filter(t=>!folder || t[field] === folder).length));
-      button.onclick = () => {state.folder = folder; state.selected = ""; render();};
+      button.append(el("span",folder ? (totals.get(folder) || 0) : state.tracks.length));
+      button.onclick = () => {state.page = 1; state.folder = folder; state.selected = ""; render();};
       grid.append(button);
     }
     folders.append(grid);
@@ -127,10 +147,12 @@ function render() {
   const key = $("key").value;
   options($("key"), [...new Set(state.tracks.map(t=>t.key))].sort(), "Any key");
   $("key").value = key;
+  const query = $("search").value.trim().toLocaleLowerCase();
   const visible = state.tracks.filter(t =>
+    (!query || [t.title,t.artist,t.filename].some(v=>v?.toLocaleLowerCase().includes(query))) &&
     (!state.folder || t[field] === state.folder) &&
     (!$("bpm").value || t.bpm === Number($("bpm").value)) &&
-    (!key || t.key === key) && (!$("energy").value || t.energy === $("energy").value));
+    (!key || t.key === key) && (!$("energy").value || t.energyScore === Number($("energy").value)));
   if (state.view === "Position") visible.sort((a,b) =>
     state.positions.indexOf(a.position) - state.positions.indexOf(b.position) ||
     (a.position === "Opening" ? byOpening(a,b) : a.title.localeCompare(b.title)));
@@ -138,7 +160,11 @@ function render() {
   const folderTotal = state.tracks.filter(t=>!state.folder || t[field] === state.folder).length;
   $("count").textContent = visible.length+" / "+folderTotal+" tracks";
   $("export").disabled = !state.tracks.length || state.importing;
-  $("import").disabled = state.importing;
+  $("import").disabled = state.importing || state.loading;
+  $("activity").hidden = !(state.loading || state.importing);
+  if (state.importing && !$("progress").hasAttribute("value")) $("activityText").textContent = "Working…";
+  $("scoreEnergy").hidden = !state.tracks.some(t=>!Number.isInteger(t.energyScore));
+  $("scoreEnergy").disabled = state.importing;
   for (const id of ["starter","classify","clearLibrary"]) $(id).disabled = $("export").disabled;
   const list = $("list"); list.replaceChildren();
   if (!visible.length) {
@@ -147,15 +173,17 @@ function render() {
       el("p",state.tracks.length ? (folderTotal ? "Clear filters to see the tracks in this view." : "No tracks are assigned to this folder.") : "Choose music files or a folder to analyze BPM, key and energy."));
     list.append(empty);
   }
-  for (const t of visible) {
+  state.page = Math.min(state.page, Math.max(1, Math.ceil(visible.length/25)));
+  $("pages").replaceChildren(pageControls(visible.length,25,state.page,page=>{state.page=page;render();}));
+  for (const t of visible.slice((state.page-1)*25,state.page*25)) {
     const row = el("button",undefined,"row");
     const title = el("strong",t.title,"title"); title.append(el("span",[t.artist,t.genre,t.position].filter(Boolean).join(" · ")));
     if (state.view === "Position") title.append(el("span",t.positionReason || "Recheck to see the reason for this placement."));
     row.append(title,el("span",t.bpm ? t.bpm+" BPM" : "BPM unknown","metric"),
-      el("span",[t.key,t.camelot].filter(Boolean).join(" · "),"metric"),el("span",t.energy+" energy","metric"));
+      el("span",[t.key,t.camelot].filter(Boolean).join(" · "),"metric"),el("span",energyLabel(t),"metric"));
     row.setAttribute("aria-expanded", state.selected === t.id);
     row.onclick = () => {
-      state.selected = state.selected === t.id ? "" : t.id;
+      state.matchPage = 1; state.selected = state.selected === t.id ? "" : t.id;
       state.matching = new Set(["Same Energy"]); render();
     };
     const line = el("div",undefined,"trackLine");
@@ -168,21 +196,34 @@ async function ingest(input) {
     /\.(mp3|wav|wave|flac|m4a|aac|ogg|opus|aiff?|aifc|alac|wma|mka)$/i.test(f.name));
   input.value = ""; $("errors").replaceChildren();
   if (!files.length) { $("status").textContent = "No supported music files selected."; return; }
-  state.importing = true; render(); let imported = 0, duplicates = 0;
-  try {
-    for (const [index,file] of files.entries()) {
-      $("status").textContent = "Analyzing "+(index+1)+" of "+files.length+" · "+file.name;
+  let next = 0, completed = 0, imported = 0, duplicates = 0, failed = 0;
+  const progress = $("progress");
+  progress.max = files.length; progress.value = 0;
+  const update = () => {
+    progress.value = completed;
+    $("activityText").textContent = completed+" / "+files.length+" processed · "+imported+" added · "+duplicates+" duplicates · "+failed+" failed";
+  };
+  state.importing = true; render(); update();
+  async function worker() {
+    while (next < files.length) {
+      const file = files[next++];
       const args = new URLSearchParams({name:file.name,folder:(file.webkitRelativePath || "").split("/").slice(0,-1).join("/")});
       try {
-        const result = await request("/api/import?"+args,{method:"PUT",body:file});
-        if (result.duplicate) { duplicates++; continue; }
-        state.tracks.push(result); imported++; render();
-      } catch (err) { error(file.name+" — "+err.message); }
+        const track = await request("/api/import?"+args,{method:"PUT",body:file});
+        if (track.duplicate) duplicates++;
+        else { state.tracks.push(track); imported++; }
+      } catch (err) { failed++; error(file.name+" — "+err.message); }
+      completed++; update();
+      if (completed === 1 || completed%10 === 0) render();
     }
-  } finally {
-    try { Object.assign(state,await request("/api/library")); } catch (err) { error(err.message); }
-    state.importing = false; render();
-    $("status").textContent = "Imported "+imported+" of "+files.length+" tracks. Skipped "+duplicates+" duplicates.";
+  }
+  try {
+    await Promise.all([worker(),worker()]);
+    Object.assign(state,await request("/api/library"));
+  } catch (err) { error(err.message); }
+  finally {
+    $("status").textContent = $("activityText").textContent;
+    progress.removeAttribute("value"); state.importing = false; render();
   }
 }
 $("chooseXml").onclick = () => { $("importDialog").close(); $("xml").click(); };
@@ -204,35 +245,38 @@ function byOpening(a,b) {
 }
 $("starter").onclick = () => {
   const first = state.tracks.filter(t=>t.position === "Opening").sort(byOpening)[0];
-  state.view = "Position"; state.folder = "Opening"; state.selected = first?.id || "";
-  for (const id of ["bpm","key","energy"]) $(id).value = "";
+  state.page = 1; state.matchPage = 1; state.view = "Position"; state.folder = "Opening"; state.selected = first?.id || "";
+  for (const id of ["search","bpm","key","energy"]) $(id).value = "";
   state.matching = new Set(["Same Energy"]);
   render();
   $("status").textContent = first ? "Try "+first.title+" first. "+(first.positionReason || "Recheck the library for updated suggestions.") :
     "No opening tracks suggested. Recheck older tracks or assign an opener after listening.";
   document.querySelector(".row[aria-expanded=true]")?.scrollIntoView({block:"center"});
 };
-$("classify").onclick = async () => {
-  if (!confirm("Recheck genre, energy and set position for all tracks? Earlier versions did not record manual set-position edits, so those positions may change.")) return;
+$("classify").onclick = () => recheck(false);
+$("scoreEnergy").onclick = () => recheck(true);
+async function recheck(energyOnly) {
+  if (!energyOnly && !confirm("Recheck genre, energy and set position for all tracks? Earlier versions did not record manual set-position edits, so those positions may change.")) return;
   state.importing = true; render();
   let done = 0;
   try {
-    const tracks = [...state.tracks];
+    const tracks = energyOnly ? state.tracks.filter(t=>!Number.isInteger(t.energyScore)) : [...state.tracks];
+    const endpoint = energyOnly ? "/api/energy/" : "/api/classify/";
     for (const [i,t] of tracks.entries()) {
       $("status").textContent = "Rechecking "+(i+1)+" of "+tracks.length+" · "+t.title;
-      try { Object.assign(t,await request("/api/classify/"+t.id,{method:"POST"})); done++; }
+      try { Object.assign(t,await request(endpoint+t.id,{method:"POST"})); done++; }
       catch (err) { error(t.title+" — "+err.message); }
     }
-    $("status").textContent = "Rechecked "+done+" of "+tracks.length+" tracks. "+
+    $("status").textContent = energyOnly ? "Energy scored for "+done+" of "+tracks.length+" tracks." : "Rechecked "+done+" of "+tracks.length+" tracks. "+
       state.tracks.filter(t=>t.position === "Opening").length+" in Opening.";
   } finally { state.importing = false; render(); }
-};
+}
 async function clearTracks(ids) {
   await request(ids ? "/api/clear-exported" : "/api/reset", {method:"POST",body:ids ? JSON.stringify(ids) : null});
   player.remove(ids);
   state.tracks = ids ? state.tracks.filter(t=>!ids.includes(t.id)) : [];
   state.selected = ""; state.view = "Library"; state.folder = "";
-  for (const id of ["bpm","key","energy"]) $(id).value = "";
+  for (const id of ["search","bpm","key","energy"]) $(id).value = "";
   Object.assign(state,await request("/api/library"));
 }
 $("clearLibrary").onclick = async () => {
@@ -284,7 +328,7 @@ for (const [button,input] of [["chooseFolder","directory"],["chooseFiles","files
 }
 document.querySelectorAll(".dismiss").forEach(b=>b.onclick = () => b.closest("dialog").close());
 document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => {
-  state.view = b.dataset.view; state.selected = "";
+  state.page = 1; state.view = b.dataset.view; state.selected = "";
   state.folder = state.view === "Genre" ? state.genres[0] : "";
   render();
 });
@@ -292,7 +336,7 @@ $("customForm").onsubmit = e => {
   e.preventDefault(); const track = state.tracks.find(t=>t.id === state.customTrack);
   $("customDialog").close(); edit(track,"genre",$("custom").value);
 };
-options($("energy"),["Low","Medium","High"],"Any energy");
-for (const id of ["bpm","energy","key"]) $(id).oninput = render;
-$("reset").onclick = () => { for (const id of ["bpm","energy","key"]) $(id).value = ""; render(); };
-request("/api/library").then(data=>{Object.assign(state,data);render();}).catch(err=>error(err.message));
+options($("energy"),Array.from({length:10},(_,i)=>String(i+1)),"Any energy");
+for (const id of ["search","bpm","energy","key"]) $(id).oninput = () => {state.page=1; render();};
+$("reset").onclick = () => { state.page=1; for (const id of ["bpm","energy","key"]) $(id).value = ""; render(); };
+request("/api/library").then(data=>Object.assign(state,data)).catch(err=>error(err.message)).finally(()=>{state.loading=false;render();});

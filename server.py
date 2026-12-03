@@ -24,6 +24,9 @@ from analysis import GENRES, POSITIONS, analyze
 WEB = Path(__file__).resolve().parent / "web"
 DATA = Path(os.environ.get("DJMUSIC_DATA", Path(__file__).resolve().parent / "library"))
 analysis_slots = threading.Semaphore(1)
+import_slots = threading.BoundedSemaphore(min(2, os.cpu_count() or 1))
+# Serialize identical content across concurrent uploads before starting the decoder.
+digest_locks = [threading.Lock() for _ in range(64)]
 
 
 @contextlib.contextmanager
@@ -115,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
                     out.write(chunk)
                     remaining -= len(chunk)
             fingerprint = digest.hexdigest()
-            with analysis_slots, database() as db:
+            with digest_locks[int(fingerprint[:2],16) % len(digest_locks)], import_slots, database() as db:
                 existing = db.execute("SELECT id FROM tracks WHERE digest=?", (fingerprint,)).fetchone()
                 if existing:
                     path.unlink()
@@ -175,9 +178,9 @@ class Handler(BaseHTTPRequestHandler):
                 with analysis_slots:
                     remove_tracks(ids)
                 return self.reply({"cleared": True})
-            if re.fullmatch(r"/api/classify/[0-9a-f]{32}", self.path):
+            if re.fullmatch(r"/api/(?:classify|energy)/[0-9a-f]{32}", self.path):
                 with analysis_slots:
-                    return self.reply(reclassify(self.path.rsplit("/",1)[-1]))
+                    return self.reply(reclassify(self.path.rsplit("/",1)[-1], energy_only=self.path.startswith("/api/energy/")))
             if self.path == "/api/rekordbox":
                 size = int(self.headers.get("Content-Length", 0))
                 if not 0 < size <= 64*1024*1024:
@@ -310,7 +313,7 @@ class Handler(BaseHTTPRequestHandler):
                 remaining -= len(chunk)
 
 
-def reclassify(track_id):
+def reclassify(track_id, energy_only=False):
     with database() as db:
         row = db.execute("SELECT metadata FROM tracks WHERE id=?", (track_id,)).fetchone()
         if not row:
@@ -320,7 +323,11 @@ def reclassify(track_id):
         result = analyze(DATA/track_id, old["filename"], folder)
         db.execute("BEGIN IMMEDIATE")
         current = json.loads(db.execute("SELECT metadata FROM tracks WHERE id=?", (track_id,)).fetchone()[0])
-        current.update(energy=result["energy"], openingRank=result["openingRank"])
+        current.update(energy=result["energy"], energyScore=result["energyScore"])
+        if energy_only:
+            db.execute("UPDATE tracks SET metadata=? WHERE id=?", (json.dumps(current), track_id))
+            return current
+        current["openingRank"] = result["openingRank"]
         if current.get("positionReason") != "Your selection":
             current.update(position=result["position"], positionReason=result["positionReason"])
         if current["source"] != "Your selection":

@@ -6,10 +6,10 @@
 <section class="hero"><div><small>DJ WORKSPACE</small><h1>Record library<span>.</span></h1></div><div class="actions"><button id="import" class="primary">＋ Import music</button><button id="export" disabled>Export ZIP ↗</button></div></section>
 <nav aria-label="Library view"><button data-view="Library" aria-pressed="true">All tracks</button><button data-view="Genre">Genre folders</button><button data-view="Position">Set position</button></nav>
 <div id="folders"></div>
-<div class="libraryTools"><button id="starter" disabled>Find an opening track</button><button id="classify" disabled>Recheck genres &amp; set positions</button><button id="clearLibrary" disabled>Reset library</button></div>
+<div class="libraryTools"><button id="starter" disabled>Find an opening track</button><button id="scoreEnergy" hidden>Score existing tracks</button><button id="classify" disabled>Recheck genres &amp; set positions</button><button id="clearLibrary" disabled>Reset library</button></div>
 <section class="panel"><div class="panelhead"><h2 id="heading">All tracks</h2><span id="count"></span></div>
-<div id="filters"><label>BPM <input id="bpm" type="number" min="1" step="any" placeholder="Any BPM"></label><label>Musical key <select id="key"></select></label><label>Energy <select id="energy"></select></label><button id="reset">Clear filters</button></div>
-<div id="list"></div></section>
+<div id="filters"><label>Search songs<input type="search" id="search" placeholder="Title, artist or filename"></label><label>BPM <input id="bpm" type="number" min="1" step="any" placeholder="Any BPM"></label><label>Musical key <select id="key"></select></label><label>Energy (1–10) <select id="energy"></select></label><button id="reset">Clear filters</button></div>
+<div id="activity"><progress id="progress" aria-label="Processing tracks"></progress> <span id="activityText">Loading library…</span></div><div id="list"></div><div id="pages"></div></section>
 <p id="status" role="status"></p><ul id="errors" aria-live="polite"></ul>
 </main>
 <dialog id="importDialog"><h2>Import music</h2><p>Choose a folder to include its subfolders, or pick individual tracks.</p><div class="choices"><button id="chooseFolder">Choose folder ↗</button><button id="chooseFiles">Choose tracks ↗</button></div><p>Already imported your tracks? Use your exported rekordbox collection to match their BPM.</p><div class="choices"><button id="chooseXml">Import rekordbox BPM (.xml)</button></div><button class="dismiss">Close</button></dialog>

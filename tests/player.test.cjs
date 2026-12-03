@@ -12,6 +12,8 @@ test("view changes keep one transport and seeking and switching use that transpo
     add(option) {this.append(option);}
     replaceChildren(...nodes) {this.children = nodes;}
     getContext() {return {};}
+    removeAttribute(name) {delete this[name];}
+    hasAttribute(name) {return Object.hasOwn(this,name);}
     setAttribute(name,value) {this[name] = value;}
     play() {this.paused = false; this.dispatchEvent(new Event("play")); return Promise.resolve();}
     pause() {this.paused = true; this.dispatchEvent(new Event("pause"));}
@@ -25,7 +27,7 @@ test("view changes keep one transport and seeking and switching use that transpo
     getElementById(id) {if (!nodes.has(id)) nodes.set(id,new Element()); return nodes.get(id);}
   };
   const ctx = vm.createContext({
-    document, AbortController, Option:Element, ResizeObserver:class {observe(){}},
+    document, AbortController, URLSearchParams, Option:Element, ResizeObserver:class {observe(){}},
     fetch:async url=>({ok:true,json:async()=>url === "/api/library" ?
       {tracks, genres:["Techno"], positions:["Opening","Peak Time","Closing"]} : [.4,.8]})
   });
@@ -58,4 +60,32 @@ test("view changes keep one transport and seeking and switching use that transpo
   folders()[2].onclick(); assert.equal(list.children[0].children[0].dataset.track,"one");
   folders()[3].onclick(); assert.equal(list.children[0].children[0].dataset.track,"two");
   nodes.get("transport").onclick(); assert.equal(audio.paused,true);
+  // Exercise the same upload entry point as the file picker with a large batch.
+  const library = [];
+  let pending = 0, peak = 0;
+  ctx.fetch = async (url, config) => {
+    if (!config) return {ok:true,json:async()=>({tracks:library,genres:["Techno"],positions:["Opening"]})};
+    pending++; peak = Math.max(peak,pending);
+    await new Promise(resolve=>setImmediate(resolve));
+    const title = config.body.name;
+    const entry = {id:title,title,filename:title,artist:"DJ",energyScore:8,position:"Opening",genre:"Techno"};
+    library.push(entry); pending--;
+    return {ok:true,json:async()=>entry};
+  };
+  await vm.runInContext(`state.view="Library"; state.folder="";
+    ingest({files:Array.from({length:1000},(_,i)=>({name:"Tune "+i+".wav",type:"audio/wav"}))})`,ctx);
+  assert.equal(peak,2);
+  assert.equal(nodes.get("count").textContent,"1000 / 1000 tracks");
+  assert.equal(list.children.length,25);
+  const pager = nodes.get("pages").children[0];
+  assert.equal(pager.children[1].textContent,"Page 1 of 40");
+  pager.children[2].onclick();
+  assert.equal(nodes.get("pages").children[0].children[1].textContent,"Page 2 of 40");
+  nodes.get("search").value="tUnE 999"; nodes.get("search").oninput();
+  assert.equal(list.children.length,1);
+  assert.equal(list.children[0].children[0].dataset.track,"Tune 999.wav");
+  nodes.get("energy").value="7"; nodes.get("energy").oninput();
+  assert.equal(nodes.get("count").textContent,"0 / 1000 tracks");
+  nodes.get("energy").value="8"; nodes.get("energy").oninput();
+  assert.equal(nodes.get("count").textContent,"1 / 1000 tracks");
 });
