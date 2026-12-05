@@ -125,6 +125,56 @@ function detail(track) {
   editors.append(tempo); box.append(editors,el("p",(track.positionReason || "Earlier set suggestion")+" · "+track.source+" · "+track.filename));
   return box;
 }
+const markedTracks = new Set();
+function syncSelection(visible) {
+  const all = $("selectAll");
+  all.checked = visible.length > 0 && markedTracks.size === visible.length;
+  all.indeterminate = markedTracks.size > 0 && !all.checked;
+  all.disabled = !visible.length || state.importing;
+  $("selectionCount").textContent = markedTracks.size+" selected";
+  $("bulkMove").disabled = !markedTracks.size || state.importing;
+  $("deselect").disabled = !markedTracks.size;
+}
+function showFolders() {
+  const genre = $("moveField").value === "genre";
+  options($("moveFolder"),genre ? state.genres : state.positions,"Choose a folder");
+  if (genre) $("moveFolder").add(new Option("Create genre folder…","/new"));
+  $("moveFolder").value = "";
+  updateDestination();
+}
+function updateDestination() {
+  const custom = $("moveFolder").value === "/new";
+  $("newFolderLabel").hidden = !custom;
+  $("newFolder").required = custom;
+  $("applyMove").disabled = !$("moveFolder").value;
+}
+$("moveField").onchange = showFolders;
+$("moveFolder").onchange = updateDestination;
+$("bulkMove").onclick = () => {
+  $("moveHeading").textContent = "Move "+markedTracks.size+" selected";
+  $("moveField").value = state.view === "Position" ? "position" : "genre";
+  $("newFolder").value = ""; $("moveError").textContent = "";
+  showFolders(); $("moveDialog").showModal();
+};
+$("deselect").onclick = () => {markedTracks.clear(); render();};
+$("moveForm").onsubmit = async event => {
+  event.preventDefault();
+  const field = $("moveField").value;
+  const folder = $("moveFolder").value === "/new" ? $("newFolder").value.trim() : $("moveFolder").value;
+  const ids = [...markedTracks];
+  $("applyMove").disabled = true; $("moveError").textContent = "";
+  try {
+    const updated = await request("/api/move?"+new URLSearchParams({field,folder}),{method:"POST",body:JSON.stringify(ids)});
+    const byId = new Map(updated.map(t=>[t.id,t]));
+    state.tracks = state.tracks.map(t=>byId.get(t.id) || t);
+    const destination = updated[0][field];
+    if (field === "genre" && !state.genres.includes(destination)) state.genres.push(destination);
+    markedTracks.clear(); $("moveDialog").close();
+    $("status").textContent = "Moved "+updated.length+" tracks to "+destination+".";
+    render();
+  } catch (err) { $("moveError").textContent = err.message; }
+  finally { updateDestination(); }
+};
 function render() {
   document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === state.view));
   const folders = $("folders"); folders.replaceChildren();
@@ -153,6 +203,15 @@ function render() {
     (!state.folder || t[field] === state.folder) &&
     (!$("bpm").value || t.bpm === Number($("bpm").value)) &&
     (!key || t.key === key) && (!$("energy").value || t.energyScore === Number($("energy").value)));
+  const visibleIds = new Set(visible.map(t=>t.id));
+  for (const id of markedTracks) if (!visibleIds.has(id)) markedTracks.delete(id);
+  $("bulkTools").hidden = !state.tracks.length;
+  syncSelection(visible);
+  $("selectAll").onchange = () => {
+    if ($("selectAll").checked) for (const id of visibleIds) markedTracks.add(id);
+    else markedTracks.clear();
+    render();
+  };
   if (state.view === "Position") visible.sort((a,b) =>
     state.positions.indexOf(a.position) - state.positions.indexOf(b.position) ||
     (a.position === "Opening" ? byOpening(a,b) : a.title.localeCompare(b.title)));
@@ -187,7 +246,15 @@ function render() {
       state.matching = new Set(["Same Energy"]); render();
     };
     const line = el("div",undefined,"trackLine");
-    line.append(player.button(t),row); list.append(line);
+    const checkbox = el("input",undefined,"trackCheck");
+    checkbox.type = "checkbox"; checkbox.checked = markedTracks.has(t.id);
+    checkbox.disabled = state.importing;
+    checkbox.setAttribute("aria-label","Select "+t.title);
+    checkbox.onchange = () => {
+      if (checkbox.checked) markedTracks.add(t.id); else markedTracks.delete(t.id);
+      syncSelection(visible);
+    };
+    line.append(player.button(t),row,checkbox); list.append(line);
     if (state.selected === t.id) list.append(detail(t));
   }
 }

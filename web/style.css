@@ -44,3 +44,9 @@ body.withPlayer main{padding-bottom:125px}
 #filters #search{width:min(240px,80vw)}
 .pager:not(:empty),#activity:not([hidden]){display:flex;align-items:center;justify-content:center;gap:12px;padding:14px;color:var(--muted);font-size:13px}
 #activity progress{accent-color:var(--green);max-width:30%}
+#bulkTools:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:10px 24px 15px}
+#bulkTools label{display:flex;align-items:center;gap:8px}
+#bulkTools input,.trackCheck{accent-color:var(--green);width:18px;height:18px;cursor:pointer}
+.trackCheck{order:-1;flex:none;margin:0 5px 0 0}
+#selectionCount{color:var(--muted);font-size:13px}
+#newFolderLabel[hidden]{display:none}

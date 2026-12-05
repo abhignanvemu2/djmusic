@@ -161,6 +161,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             url = urlsplit(self.path)
+            if url.path == "/api/move":
+                args = parse_qs(url.query)
+                tracks = move_tracks(self.track_ids(), args.get("field", [""])[0], args.get("folder", [""])[0])
+                return self.reply(tracks)
             if url.path == "/api/export":
                 ids = self.track_ids()
                 layout = parse_qs(url.query).get("layout", [""])[0]
@@ -201,6 +205,8 @@ class Handler(BaseHTTPRequestHandler):
                         db.execute("UPDATE tracks SET metadata=? WHERE id=?", (json.dumps(current), track_id))
                 return self.reply(current)
             self.send_error(404)
+        except LookupError as err:
+            self.reply({"error": str(err)}, 409)
         except (ValueError, ET.ParseError, subprocess.SubprocessError, OSError) as exc:
             self.reply({"error": str(exc)}, 422)
 
@@ -216,30 +222,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(edit, dict) or len(edit) != 1:
                 raise ValueError("Choose a genre or set position.")
             field, value = next(iter(edit.items()))
-            if field not in ("genre", "position") or not isinstance(value, str) or not 0 < len(value.strip()) <= 80:
-                raise ValueError("Enter a folder name of 1–80 characters.")
-            value = value.strip()
-            if field == "position" and value not in POSITIONS:
-                raise ValueError("Unknown set position.")
-            with database() as db:
-                db.execute("BEGIN IMMEDIATE")
-                row = db.execute("SELECT metadata FROM tracks WHERE id=?", (track_id,)).fetchone()
-                if not row:
-                    return self.reply({"error": "Track missing."}, 404)
-                track = json.loads(row[0])
-                if field == "genre":
-                    if value not in GENRES and (clean(value) != value or clean(value).casefold() in
-                            {clean(g).casefold() for g in GENRES}):
-                        raise ValueError("Choose a distinct, filename-safe genre name.")
-                    prior = db.execute("SELECT name FROM genres WHERE name=? COLLATE NOCASE", (value,)).fetchone()
-                    value = prior[0] if prior else value
-                    db.execute("INSERT OR IGNORE INTO genres VALUES (?)", (value,))
-                    track["source"] = "Your selection"
-                if field == "position":
-                    track["positionReason"] = "Your selection"
-                track[field] = value
-                db.execute("UPDATE tracks SET metadata=? WHERE id=?", (json.dumps(track), track_id))
-            self.reply(track)
+            self.reply(move_tracks([track_id], field, value)[0])
+        except LookupError as err:
+            self.reply({"error": str(err)}, 404)
         except (ValueError, UnicodeError) as err:
             self.reply({"error": str(err)}, 400)
 
@@ -311,6 +296,33 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 self.wfile.write(chunk)
                 remaining -= len(chunk)
+
+
+def move_tracks(ids, field, value):
+    if field not in ("genre", "position") or not isinstance(value, str) or not 0 < len(value.strip()) <= 80:
+        raise ValueError("Choose a genre or set position of 1–80 characters.")
+    value = value.strip()
+    if field == "position" and value not in POSITIONS:
+        raise ValueError("Unknown set position.")
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if field == "genre":
+            if value not in GENRES and (clean(value) != value or clean(value).casefold() in
+                    {clean(g).casefold() for g in GENRES}):
+                raise ValueError("Choose a distinct, filename-safe genre name.")
+            db.execute("INSERT OR IGNORE INTO genres VALUES (?)", (value,))
+            value = db.execute("SELECT name FROM genres WHERE name=? COLLATE NOCASE", (value,)).fetchone()[0]
+        updated = []
+        for track_id in ids:
+            row = db.execute("SELECT metadata FROM tracks WHERE id=? AND duplicate_of IS NULL", (track_id,)).fetchone()
+            if not row:
+                raise LookupError("A selected track is missing. Refresh the library and try again.")
+            track = json.loads(row[0])
+            track[field] = value
+            track["source" if field == "genre" else "positionReason"] = "Your selection"
+            updated.append(track)
+        db.executemany("UPDATE tracks SET metadata=? WHERE id=?", ((json.dumps(t),t["id"]) for t in updated))
+    return updated
 
 
 def reclassify(track_id, energy_only=False):

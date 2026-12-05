@@ -9,6 +9,7 @@
 <div class="libraryTools"><button id="starter" disabled>Find an opening track</button><button id="scoreEnergy" hidden>Score existing tracks</button><button id="classify" disabled>Recheck genres &amp; set positions</button><button id="clearLibrary" disabled>Reset library</button></div>
 <section class="panel"><div class="panelhead"><h2 id="heading">All tracks</h2><span id="count"></span></div>
 <div id="filters"><label>Search songs<input type="search" id="search" placeholder="Title, artist or filename"></label><label>BPM <input id="bpm" type="number" min="1" step="any" placeholder="Any BPM"></label><label>Musical key <select id="key"></select></label><label>Energy (1–10) <select id="energy"></select></label><button id="reset">Clear filters</button></div>
+<div id="bulkTools" hidden><label><input id="selectAll" type="checkbox"> Select all results</label><span id="selectionCount"></span><button id="bulkMove" disabled>Move selected…</button><button id="deselect" disabled>Clear selection</button></div>
 <div id="activity"><progress id="progress" aria-label="Processing tracks"></progress> <span id="activityText">Loading library…</span></div><div id="list"></div><div id="pages"></div></section>
 <p id="status" role="status"></p><ul id="errors" aria-live="polite"></ul>
 </main>
@@ -16,6 +17,11 @@
 <input id="xml" type="file" accept=".xml" hidden><input id="files" type="file" accept="audio/*,.aif,.aiff,.flac,.m4a,.opus" multiple hidden><input id="directory" type="file" webkitdirectory multiple hidden>
 <dialog id="exportDialog"><h2>Export your library</h2><p>Save the ZIP to finish this set. DJMusic then clears the exported tracks from this library.</p><label>Folder layout<select id="layout"><option value="genre">By Genre</option><option value="position">By Set Position</option><option value="nested">By Set Position → Genre</option></select></label><div class="choices"><button class="primary" id="download">Save ZIP and clear tracks</button><button class="dismiss">Cancel</button></div></dialog>
 <dialog id="savedDialog"><h2>Did your ZIP finish downloading?</h2><p>Once the ZIP is saved, clear its tracks from DJMusic.</p><div class="choices"><button id="saved" class="primary">ZIP saved · clear tracks</button><button class="dismiss">Keep tracks</button></div></dialog>
+<dialog id="moveDialog"><form id="moveForm"><h2 id="moveHeading">Move selected tracks</h2>
+<label>Organize by<select id="moveField"><option value="genre">Genre</option><option value="position">Set position</option></select></label>
+<label>Destination folder<select id="moveFolder"></select></label>
+<label id="newFolderLabel" hidden>New genre name<input id="newFolder" maxlength="80"></label>
+<p id="moveError" role="alert"></p><div class="choices"><button id="applyMove" class="primary">Move tracks</button><button type="button" class="dismiss">Cancel</button></div></form></dialog>
 <dialog id="customDialog"><form id="customForm"><h2>Custom genre folder</h2><label>Folder name<input id="custom" required maxlength="80" autocomplete="off"></label><div class="choices"><button class="primary">Create and move track</button><button type="button" class="dismiss">Cancel</button></div></form></dialog>
 <footer id="playerDock" aria-label="Music player" hidden>
   <audio id="deckAudio" preload="none"></audio>

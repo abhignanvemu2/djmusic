@@ -79,7 +79,14 @@ test("view changes keep one transport and seeking and switching use that transpo
   assert.equal(list.children.length,25);
   const pager = nodes.get("pages").children[0];
   assert.equal(pager.children[1].textContent,"Page 1 of 40");
+  const all = nodes.get("selectAll"); all.checked = true; all.onchange();
+  assert.equal(nodes.get("selectionCount").textContent,"1000 selected");
   pager.children[2].onclick();
+  const checkbox = list.children[0].children[2];
+  assert.equal(checkbox.checked,true);
+  checkbox.checked = false; checkbox.onchange();
+  assert.equal(all.indeterminate,true);
+  assert.equal(nodes.get("selectionCount").textContent,"999 selected");
   assert.equal(nodes.get("pages").children[0].children[1].textContent,"Page 2 of 40");
   nodes.get("search").value="tUnE 999"; nodes.get("search").oninput();
   assert.equal(list.children.length,1);

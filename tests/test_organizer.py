@@ -64,6 +64,25 @@ class FinishSetTests(unittest.TestCase):
             self.assertEqual((updated["genre"],updated["position"],updated["bpm"]),("Club Mix","Closing",127.9))
             self.assertIsInstance(updated["openingRank"],float)
 
+    def test_bulk_move_preserves_independent_assignments_and_rolls_back(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(server,"DATA",Path(folder)):
+            server.initialize()
+            ids = ["a"*32,"b"*32]
+            with server.database() as db:
+                for tid in ids:
+                    track = dict(id=tid,genre="Techno",position="Closing",bpm=130)
+                    db.execute("INSERT INTO tracks(id,metadata) VALUES(?,?)",(tid,json.dumps(track)))
+            moved = server.move_tracks(ids,"genre","Club Mix")
+            self.assertTrue(all(t["position"] == "Closing" and t["source"] == "Your selection" for t in moved))
+            moved = server.move_tracks(ids,"position","Opening")
+            self.assertTrue(all(t["genre"] == "Club Mix" and t["positionReason"] == "Your selection" for t in moved))
+            with self.assertRaises(LookupError):
+                server.move_tracks([ids[0],"c"*32],"genre","Missing batch")
+            with server.database() as db:
+                persisted = [json.loads(r[0]) for r in db.execute("SELECT metadata FROM tracks")]
+                self.assertEqual(persisted,moved)
+                self.assertIsNone(db.execute("SELECT name FROM genres WHERE name='Missing batch'").fetchone())
+
     def test_export_snapshot_clear_and_reset(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(server,"DATA",Path(folder)):
             server.initialize()
