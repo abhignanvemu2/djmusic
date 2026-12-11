@@ -48,17 +48,17 @@ test("view changes keep one transport and seeking and switching use that transpo
   view.onclick();
   vm.runInContext("state.importing=true; render();",ctx);
   assert.equal(audio.currentTime,37); assert.equal(audio.paused,false);
-  list.children[1].children[0].onclick();
+  list.children[0].children[0].children[2].children[0].onclick();
   assert.equal(audio.src,"/audio/two");
   nodes.get("seek").value = 500; nodes.get("seek").oninput();
   assert.equal(audio.currentTime,90);
   view.dataset.view = "Position"; view.onclick();
-  assert.equal(nodes.get("heading").textContent,"All positions");
-  assert.equal(list.children.length,2);
-  const folders = () => nodes.get("folders").children[0].children;
-  folders()[1].onclick(); assert.equal(nodes.get("count").textContent,"0 / 0 tracks");
-  folders()[2].onclick(); assert.equal(list.children[0].children[0].dataset.track,"one");
-  folders()[3].onclick(); assert.equal(list.children[0].children[0].dataset.track,"two");
+  assert.equal(nodes.get("heading").textContent,"Set positions");
+  const blocks = list.children[0].children;
+  assert.equal(blocks.length,3);
+  assert.equal(blocks[0].children[1].textContent,"Drop tracks here");
+  assert.equal(blocks[1].children[1].children[0].dataset.track,"one");
+  assert.equal(blocks[2].children[1].children[0].dataset.track,"two");
   nodes.get("transport").onclick(); assert.equal(audio.paused,true);
   // Exercise the same upload entry point as the file picker with a large batch.
   const library = [];

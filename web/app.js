@@ -183,21 +183,6 @@ function render() {
   document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === state.view));
   const folders = $("folders"); folders.replaceChildren();
   const field = state.view === "Genre" ? "genre" : "position";
-  if (false) {
-    const grid = el("div",undefined,"foldergrid");
-    const totals = new Map();
-    for (const t of state.tracks) totals.set(t[field],(totals.get(t[field]) || 0)+1);
-    const names = state.view === "Genre" ? state.genres : ["All positions", ...state.positions];
-    for (const name of names) {
-      const folder = name === "All positions" && state.view === "Position" ? "" : name;
-      const button = el("button",name,"folder");
-      button.setAttribute("aria-pressed", folder === state.folder);
-      button.append(el("span",folder ? (totals.get(folder) || 0) : state.tracks.length));
-      button.onclick = () => {state.page = 1; state.folder = folder; state.selected = ""; render();};
-      grid.append(button);
-    }
-    folders.append(grid);
-  }
   const key = $("key").value;
   options($("key"), [...new Set(state.tracks.map(t=>t.key))].sort(), "Any key");
   $("key").value = key;
@@ -222,11 +207,11 @@ function render() {
   $("heading").textContent = ({Genre:"Genre folders",Position:"Set positions",Playlist:"Generate playlist"})[state.view] || "All tracks";
   const folderTotal = state.tracks.length;
   $("count").textContent = visible.length+" / "+folderTotal+" tracks";
-  $("export").disabled = !state.tracks.length || state.importing;
+  $("export").disabled = !state.tracks.length || state.importing || (state.view === "Playlist" && !generated.length);
   $("import").disabled = state.importing || state.loading;
   $("activity").hidden = !(state.loading || state.importing);
   if (state.importing && !$("progress").hasAttribute("value")) $("activityText").textContent = "Working…";
-  $("scoreEnergy").hidden = !state.tracks.some(t=>!Number.isInteger(t.energyScore));
+  $("scoreEnergy").hidden = !state.tracks.length;
   $("scoreEnergy").disabled = state.importing;
   for (const id of ["starter","classify","clearLibrary"]) $(id).disabled = $("export").disabled;
   const list = $("list"); list.replaceChildren();
@@ -326,6 +311,7 @@ function openExport(playlist=false) {
   exportPlaylist = playlist;
   const tracks = playlist ? generated : state.tracks;
   $("layout").disabled = playlist;
+  $("exportDescription").textContent = playlist ? "Save the ordered playlist without clearing your library." : "Save the ZIP to finish this set. DJMusic then clears the exported tracks from this library.";
   $("cueNotice").textContent = tracks.filter(t=>t.cuePoints?.length).length+" / "+tracks.length+" tracks have imported cues. Missing cues are not fabricated. Import a rekordbox XML first if needed.";
   $("download").textContent = playlist ? "Save playlist ZIP" : "Save ZIP and clear tracks";
   $("exportDialog").showModal();
@@ -351,7 +337,7 @@ async function recheck(energyOnly) {
   state.importing = true; render();
   let done = 0;
   try {
-    const tracks = energyOnly ? state.tracks.filter(t=>!Number.isInteger(t.energyScore)) : [...state.tracks];
+    const tracks = [...state.tracks];
     const endpoint = energyOnly ? "/api/energy/" : "/api/classify/";
     for (const [i,t] of tracks.entries()) {
       $("status").textContent = "Rechecking "+(i+1)+" of "+tracks.length+" · "+t.title;
@@ -431,8 +417,8 @@ $("customForm").onsubmit = e => {
   $("customDialog").close(); edit(track,"genre",$("custom").value);
 };
 options($("energy"),Array.from({length:10},(_,i)=>String(i+1)),"Any energy");
-for (const id of ["search","bpm","energy","key"]) $(id).oninput = () => {state.page=1; boardPages.clear(); render();};
-$("reset").onclick = () => { state.page=1; for (const id of ["bpm","energy","key"]) $(id).value = ""; render(); };
+for (const id of ["search","bpm","energy","key"]) $(id).oninput = () => {state.page=1; boardPages.clear(); if(state.view==="Playlist")generated=[]; render();};
+$("reset").onclick = () => { state.page=1; if(state.view==="Playlist")generated=[]; for (const id of ["bpm","energy","key"]) $(id).value = ""; render(); };
 request("/api/library").then(data=>Object.assign(state,data)).catch(err=>error(err.message)).finally(()=>{state.loading=false;render();});
 
 async function dropTracks(ids,field,folder) {
@@ -494,12 +480,14 @@ function renderPlanner(list,visible) {
     const card=el("button",undefined,"curveCard");card.type="button";card.setAttribute("aria-pressed",planner.curve===id);
     card.append(el("strong",curve.name),plotCurve(curve.values));card.onclick=()=>{planner.curve=id;generated=[];render();};curves.append(card);
   }
-  list.append(el("p","Choose a target energy curve. Purple = target; green = actual. Shapes are DJ-programming templates, not measured artist sets."),curves);
+  list.append(el("p","Choose a target energy curve. Purple = target; green = actual. Built-in shapes are DJ-programming templates; import measured reference data to use a real set curve."),curves);
+  const reference=el("label","Import measured reference curve (CSV: energy column, 1–10)");
+  const csv=el("input");csv.type="file";csv.accept=".csv,text/csv";csv.onchange=async()=>{try{const values=DJPlaylist.readCurve(await csv.files[0].text());DJPlaylist.curves.reference={name:"Imported reference",values};planner.curve="reference";generated=[];render();}catch(err){error(err.message);}};reference.append(csv);list.append(reference);
   const controls=el("div",undefined,"plannerControls");
-  const input=(title,field,type,min,max)=>{const label=el("label",title),n=el("input");n.type=type;n.min=min;n.max=max;n.value=planner[field];n.onchange=()=>{planner[field]=Math.min(max,Math.max(min,Number(n.value)||min));n.value=planner[field];};label.append(n);controls.append(label);};
+  const input=(title,field,type,min,max)=>{const label=el("label",title),n=el("input");n.type=type;n.min=min;n.max=max;n.value=planner[field];n.onchange=()=>{planner[field]=Math.min(max,Math.max(min,Number(n.value)||min));n.value=planner[field];generated=[];render();};label.append(n);controls.append(label);};
   input("Track count","count","number",1,1000);input("Preferred BPM change","bpmJump","number",0,30);
-  const genre=el("label","Genre"),select=el("select");options(select,state.genres,"All genres");select.value=planner.genre;select.onchange=()=>planner.genre=select.value;genre.append(select);controls.append(genre);
-  const h=el("label","Prefer harmonic mixes"),check=el("input");check.type="checkbox";check.checked=planner.harmonic;check.onchange=()=>planner.harmonic=check.checked;h.prepend(check);controls.append(h);
+  const genre=el("label","Genre"),select=el("select");options(select,state.genres,"All genres");select.value=planner.genre;select.onchange=()=>{planner.genre=select.value;generated=[];render();};genre.append(select);controls.append(genre);
+  const h=el("label","Prefer harmonic mixes"),check=el("input");check.type="checkbox";check.checked=planner.harmonic;check.onchange=()=>{planner.harmonic=check.checked;generated=[];render();};h.prepend(check);controls.append(h);
   const generate=el("button","Generate playlist","primary");
   generate.disabled=state.importing;generate.onclick=()=>{generated=DJPlaylist.generate(visible.filter(t=>!planner.genre||t.genre===planner.genre),planner);render();};
   controls.append(generate);list.append(controls);

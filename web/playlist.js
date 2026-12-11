@@ -35,6 +35,15 @@ const DJPlaylist = (() => {
       out.push(pool.splice(best,1)[0]);
     }return out;
   }
-  return {curves,target,compatible,generate};
+  function readCurve(text){
+    const rows=text.trim().replace(/^\uFEFF/,"").split(/\r?\n/).filter(s=>s.trim());
+    if(rows.length<3)throw Error("Reference CSV needs a header and at least two energy values.");
+    const col=rows[0].split(",").findIndex(s=>s.trim().toLowerCase()==="energy");
+    if(col<0)throw Error("Reference CSV must have an energy column.");
+    const values=rows.slice(1).map(s=>{const v=s.split(",")[col]?.trim();return v?Number(v):NaN;});
+    if(values.length>10000||values.some(v=>!Number.isFinite(v)||v<1||v>10))throw Error("Every reference energy must be between 1 and 10; maximum 10000 rows.");
+    return values;
+  }
+  return {curves,target,compatible,generate,readCurve};
 })();
 if(typeof module!=="undefined")module.exports=DJPlaylist;

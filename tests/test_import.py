@@ -80,6 +80,11 @@ class ImportTests(unittest.TestCase):
                     self.assertEqual(sync(xml(125.75)+xml(140)),0)
                     self.assertEqual(sync(xml(125.75)),1)
                     self.assertEqual(call("/api/library")["tracks"][0]["bpm"],125.75)
+                    marks = '<POSITION_MARK Name="Drop" Type="0" Start="12.5" Num="0"/><TEMPO Inizio="0" Bpm="125.75" Metro="4/4" Battito="1"/>'
+                    self.assertEqual(sync(xml(125.75).replace("/>",">"+marks+"</TRACK>")),1)
+                    synced = call("/api/library")["tracks"][0]
+                    self.assertEqual(synced["cuePoints"][0]["Start"],"12.5")
+                    self.assertEqual(synced["beatGrid"][0]["Bpm"],"125.75")
                     call("/api/import?name="+track["filename"], "PUT", b"different")
                     self.assertEqual(len(call("/api/library")["tracks"]),2)
             finally:
