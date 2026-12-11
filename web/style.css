@@ -50,3 +50,10 @@ body.withPlayer main{padding-bottom:125px}
 .trackCheck{order:-1;flex:none;margin:0 5px 0 0}
 #selectionCount{color:var(--muted);font-size:13px}
 #newFolderLabel[hidden]{display:none}
+
+.trackBoard{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;align-items:start}
+.trackBlock{border:1px solid #7775;border-radius:12px;padding:10px;min-width:0;min-height:110px}
+.blockHeader{display:flex;align-items:center;gap:10px;margin-bottom:12px}.blockHeader h3{margin:0;flex:1;font-size:1rem}.blockHeader span{font-size:.8rem;opacity:.7}
+.trackBlock.dropTarget{outline:2px solid #9b83ff;background:#9b83ff16}
+.trackBlock .trackLine{min-width:0;cursor:grab}.trackBlock .row{display:flex;flex-wrap:wrap;gap:6px;text-align:left;min-width:0}.trackBlock .title{width:100%;overflow-wrap:anywhere}.trackBlock .metric{font-size:.72rem}
+.dropHint{padding:18px;text-align:center;opacity:.65}.curveGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:14px 0}.curveCard{padding:10px;min-width:0}.curveCard[aria-pressed=true]{outline:2px solid #9b83ff}.curveCard svg{display:block;width:100%;height:auto}.plannerControls{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:16px 0}.plannerControls input[type=number]{width:90px}.playlistResults li{padding:8px;display:flex;gap:10px;align-items:center}.playlistResults{list-style:decimal;padding:0}.playlistResults li{display:list-item;list-style-position:inside}.playlistResults button{margin-right:8px}#list>svg{width:100%;max-height:270px}

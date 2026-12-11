@@ -58,3 +58,11 @@ The server copies original files into `library/` and saves classifications and e
 ## Tests
 
 Run `python -m unittest discover -s tests` in the project environment.
+
+## Folder board, playlist generation and cues
+
+Genre folders and Set position now show simultaneous folder blocks, including empty destinations. Select an individual track or all filtered tracks in a folder, then drag a selected track onto another block to move the selection. The Move selected dialog is an alternative on touch devices. The global selection includes all filtered pages.
+
+Generate playlist offers six illustrative energy templates (full journey, warm-up, peak, waves, closing and after-hours). The local generator minimizes energy distance and prefers smooth BPM changes and compatible Camelot keys; these are soft preferences and transitions needing review are marked. The curves are programming heuristics, informed by [Mixgraph's set planning guide](https://www.mixgraph.io/learn/dj-set-planning-guide) and [Mixed In Key](https://mixedinkey.com/workflows/plan-a-dj-set-with-harmonic-mixing/), not measurements of named live sets. The [ISMIR real-world DJ mixes study](https://mir-aidj.github.io/djmix-analysis/) is a possible future dataset for empirical validation, not currently ingested. Playlist export preserves order and does not clear the library.
+
+Import your collection XML after importing audio to preserve matching hot cues, memory cues, loops and beat-grid metadata. Export offers Yes (include imported cue marks) or No (omit them from the generated XML; it does not erase cues already present in rekordbox or original audio tags). Every ZIP includes an ordered M3U8 and a portable XML template. Extract it, run Prepare Rekordbox.cmd on Windows (or python3 prepare_rekordbox.py), then select the generated rekordbox.xml in rekordbox Preferences and import the playlist. The helper resolves actual extracted audio paths; a raw ZIP cannot restore cues into rekordbox on its own. Missing or ambiguous cues cannot be recovered from audio alone. Use rekordbox Export mode for CDJ USB preparation.

@@ -56,16 +56,19 @@ def clean(value):
     return name or "Untitled"
 
 
-def make_zip(target, tracks, layout):
-    if layout not in ("genre", "position", "nested"):
+def make_zip(target, tracks, layout, include_cues=False):
+    if layout not in ("genre", "position", "nested", "playlist"):
         raise ValueError("Choose an export layout.")
     seen = set()
+    exported = []
     with zipfile.ZipFile(target, "w", allowZip64=True) as archive:
-        for track in tracks:
+        for index, track in enumerate(tracks, 1):
             parts = {"genre": [track["genre"]], "position": [track["position"]],
-                     "nested": [track["position"], track["genre"]]}[layout]
+                     "nested": [track["position"], track["genre"]], "playlist": ["Generated Playlist"]}[layout]
             folder = "/".join(clean(p) for p in parts)
             filename = clean(track["filename"])
+            if layout == "playlist":
+                filename = f"{index:03d} - {filename}"
             base, ext = os.path.splitext(filename)
             path = f"{folder}/{filename}"
             count = 1
@@ -74,6 +77,10 @@ def make_zip(target, tracks, layout):
                 path = f"{folder}/{base} ({count}){ext}"
             seen.add(path.casefold())
             archive.write(DATA/track["id"], path)
+            exported.append((track, path))
+        if exported:
+            from playlist_export import write_metadata
+            write_metadata(archive, exported, include_cues, layout)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -137,14 +144,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": message}, 422)
         self.reply(track, 201)
 
-    def track_ids(self):
+    def track_ids(self, ordered=False):
         size = int(self.headers.get("Content-Length", 0))
         if not 0 < size <= 16*1024*1024:
             raise ValueError("Invalid track selection.")
         ids = json.loads(self.rfile.read(size))
         if not isinstance(ids, list) or not ids or not all(isinstance(i,str) and re.fullmatch(r"[0-9a-f]{32}",i) for i in ids):
             raise ValueError("Invalid track selection.")
-        return set(ids)
+        return list(dict.fromkeys(ids)) if ordered else set(ids)
 
     def send_zip(self, out, layout):
         size = out.tell()
@@ -166,15 +173,19 @@ class Handler(BaseHTTPRequestHandler):
                 tracks = move_tracks(self.track_ids(), args.get("field", [""])[0], args.get("folder", [""])[0])
                 return self.reply(tracks)
             if url.path == "/api/export":
-                ids = self.track_ids()
-                layout = parse_qs(url.query).get("layout", [""])[0]
+                ids = self.track_ids(ordered=True)
+                args = parse_qs(url.query)
+                layout = args.get("layout", [""])[0]
+                include_cues = args.get("cues", ["no"])[0] == "yes"
                 with tempfile.TemporaryFile() as out:
                     with analysis_slots, database() as db:
-                        tracks = [json.loads(meta) for tid,meta in db.execute(
-                            "SELECT id, metadata FROM tracks WHERE duplicate_of IS NULL ORDER BY rowid") if tid in ids]
+                        wanted = set(ids)
+                        by_id = {tid:json.loads(meta) for tid,meta in db.execute(
+                            "SELECT id, metadata FROM tracks WHERE duplicate_of IS NULL") if tid in wanted}
+                        tracks = [by_id[tid] for tid in ids if tid in by_id]
                         if len(tracks) != len(ids):
                             return self.reply({"error":"Library changed. Refresh and export again."}, 409)
-                        make_zip(out, tracks, layout)
+                        make_zip(out, tracks, layout, include_cues)
                     self.send_zip(out, layout)
                 return
             if self.path in ("/api/clear-exported", "/api/reset"):
@@ -378,13 +389,23 @@ def sync_rekordbox(content):
     references = {}
     for node in collection.findall("TRACK"):
         try:
-            bpm = float(node.get("AverageBpm", ""))
             size = int(node.get("Size", ""))
             filename = unquote(urlsplit(node.get("Location", "")).path).replace(chr(92), "/").split("/")[-1]
         except ValueError:
             continue
-        if filename and size > 0 and math.isfinite(bpm) and 0 < bpm <= 999:
-            references.setdefault((filename.casefold(), size), set()).add(bpm)
+        if filename and size > 0:
+            try:
+                bpm = float(node.get("AverageBpm", ""))
+                if not math.isfinite(bpm) or not 0 < bpm <= 999:
+                    bpm = None
+            except ValueError:
+                bpm = None
+            marks = [dict(mark.attrib) for mark in node.findall("POSITION_MARK")]
+            grid = [dict(mark.attrib) for mark in node.findall("TEMPO")]
+            item = {"bpm": bpm, "cuePoints": marks, "beatGrid": grid}
+            bucket = references.setdefault((filename.casefold(), size), [])
+            if item not in bucket:
+                bucket.append(item)
     updated = 0
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -396,10 +417,13 @@ def sync_rekordbox(content):
                 identity = (track["filename"].casefold(), path.stat().st_size)
                 groups.setdefault(identity, []).append(track)
         for identity, tracks in groups.items():
-            values = references.get(identity, set())
+            values = references.get(identity, [])
             if len(tracks) == len(values) == 1:
                 track = tracks[0]
-                track.update(bpm=values.pop(), bpmSource="rekordbox XML")
+                info = values[0]
+                if info["bpm"] is not None:
+                    track.update(bpm=info["bpm"], bpmSource="rekordbox XML")
+                track.update(cuePoints=info["cuePoints"], beatGrid=info["beatGrid"], rekordboxMatched=True)
                 db.execute("UPDATE tracks SET metadata=? WHERE id=?", (json.dumps(track), track["id"]))
                 updated += 1
     return {"matched": updated}
